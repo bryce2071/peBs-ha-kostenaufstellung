@@ -56,6 +56,14 @@
         "text": {
           "name": "Rule text",
           "description": "Words that must appear in the item (with regel = text)"
+        },
+        "kennzeichen": {
+          "name": "Remember licence plate",
+          "description": "Store the licence plate found in the item as a keyword of the group – payments with it go there automatically"
+        },
+        "standard": {
+          "name": "Category default",
+          "description": "Everything in this category without a recognisable group goes to this group from now on"
         }
       }
     },
@@ -185,11 +193,15 @@
     },
     "einstellungen": {
       "name": "Settings",
-      "description": "From when items count.",
+      "description": "From when costs are counted and where categories go when the group is not recognisable.",
       "fields": {
         "ab": {
           "name": "From",
           "description": "YYYY-MM-DD"
+        },
+        "standard": {
+          "name": "Default per category",
+          "description": "Category → group (empty = decide yourself), e.g. parken: g_kombi"
         }
       }
     },

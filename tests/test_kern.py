@@ -134,3 +134,28 @@ def test_einrichtung_einmal() -> None:
         assert (await f.async_step_user())["reason"] == "single_instance_allowed"
 
     _lauf(ablauf())
+
+
+def test_kennzeichen_und_standard_ueber_die_dienste(hass: Any) -> None:
+    """Ab 1.1.0: Kästchen im Formular der Karte (Kennzeichen merken, Standard) und Standard in den Einstellungen."""
+    async def ablauf() -> None:
+        entry = await _einrichten(hass)
+        kern = entry.runtime_data
+        await _dienst(hass, "aktualisieren")
+        d = await _dienst(hass, "daten")
+        b9 = next(p for p in d["posten"] if p["key"] == "konto:b9")
+        assert b9["kennzeichen"] == ["MS-AB 12"] and b9["status"] == "offen"
+        r = await _dienst(hass, "zuordnen", {"key": "konto:b9", "gruppe": "g_benziner", "kennzeichen": True})
+        assert r["ok"] and "MS-AB 12" in r["text"], r
+        assert "MS-AB 12" in kern.sp["gruppen"][0]["stichwoerter"]
+        # Standard je Kategorie über die Einstellungen – und wieder weg
+        r = await _dienst(hass, "einstellungen", {"standard": {"parken": "g_stromer"}})
+        assert r["ok"] and r["einstellungen"]["standard"] == {"parken": "g_stromer"}
+        d = await _dienst(hass, "daten")
+        b10 = next(p for p in d["posten"] if p["key"] == "konto:b10")
+        assert (b10["gruppe"], b10["von"]) == ("g_stromer", "standard")
+        assert next(k for k in d["kategorien"] if k["id"] == "versicherung")["standard"] is False
+        r = await _dienst(hass, "einstellungen", {"standard": {"parken": ""}})
+        assert r["einstellungen"]["standard"] == {}
+
+    _lauf(ablauf())

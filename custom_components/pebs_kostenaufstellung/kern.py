@@ -32,6 +32,7 @@ from .const import (
     SIGNAL_NEU,
     SPEICHER_SCHLUESSEL,
     SPEICHER_VERSION,
+    STANDARD_NICHT,
     START_VERZOEGERUNG_S,
     VERSION,
 )
@@ -214,13 +215,14 @@ class Kern:
         sichtbar = [p for p in self.posten if p["status"] in ("zugeordnet", "offen", "aus")]
         felder = ("key", "quelle", "datum", "betrag", "titel", "unter", "gruppe", "kategorie", "von", "status",
                   "grund", "notiz", "dok", "paperless_id", "buchungen", "bezahlt", "km", "kat_konto", "vertrag_name",
-                  "zeitraum", "jahr", "aufgaben", "betrag_info", "status_zahlung", "name", "monat_fest", "vorschlag")
+                  "zeitraum", "jahr", "aufgaben", "betrag_info", "status_zahlung", "name", "monat_fest", "vorschlag",
+                  "kennzeichen")
         return {
             "version": VERSION, "heute": heute.isoformat(), "stand": self.stand,
             "gruppen": self.sp["gruppen"],
             "arten": [{"id": k, **v} for k, v in ARTEN.items()],
-            "kategorien": [{k: x[k] for k in ("id", "name", "icon", "arten")} | {"jaehrlich": bool(x.get("jaehrlich"))}
-                           for x in KATEGORIEN],
+            "kategorien": [{k: x[k] for k in ("id", "name", "icon", "arten")} | {"jaehrlich": bool(x.get("jaehrlich")),
+                           "standard": x["id"] not in STANDARD_NICHT} for x in KATEGORIEN],
             "posten": [{k: p.get(k) for k in felder if p.get(k) not in (None, "", [], {})} for p in sichtbar],
             "statistik": self.statistik,
             "offen": self.offen_anzahl(),
@@ -284,6 +286,19 @@ class Kern:
             else:
                 erg = logik.zuordnung_setzen(self.sp, keys, gruppe=d.get("gruppe"), kategorie=d.get("kategorie"),
                                              aus=bool(d.get("aus")), zurueck=bool(d.get("zurueck")), zeit=zeit)
+            if erg.get("ok") and not d.get("aus") and not d.get("zurueck"):
+                # Kennzeichen merken und Standard der Kategorie (Kästchen im Formular)
+                gid = logik.gruppe_finden(d.get("gruppe"), self.sp["gruppen"])
+                liste = [x for x in self.posten if x["key"] in keys]
+                zusatz = ""
+                if d.get("kennzeichen") and gid and logik._art(self.sp["gruppen"], gid) == "fahrzeug":
+                    kz = logik._neues_kennzeichen(liste, self.sp)
+                    zusatz += logik.kennzeichen_lernen(self.sp, gid, kz) if kz else ""
+                if d.get("standard") and gid and liste:
+                    kat = logik.kategorie_finden(d.get("kategorie"), logik._art(self.sp["gruppen"], gid)) if d.get(
+                        "kategorie") else (liste[0].get("vorschlag") or {}).get("kategorie") or liste[0].get("kategorie")
+                    zusatz += logik.standard_setzen(self.sp, kat, gid)
+                erg["text"] = (erg.get("text") or "") + zusatz
             if erg.get("ok"):
                 await self._nach_aenderung()
             return erg
@@ -323,6 +338,10 @@ class Kern:
             await self._nach_aenderung()
             return {"ok": True, "text": "Notiz gespeichert." if text else "Notiz entfernt."}
         if name == "einstellungen":
+            if isinstance(d.get("standard"), dict):
+                text = "".join(logik.standard_setzen(self.sp, str(k), str(g or "")) for k, g in d["standard"].items())
+                await self._nach_aenderung()
+                return {"ok": True, "einstellungen": self.sp["einstellungen"], "text": text.strip() or "Gespeichert."}
             if "ab" in d:
                 ab = logik.datum_iso(d.get("ab"))
                 if not ab or ab > jetzt.date().isoformat():

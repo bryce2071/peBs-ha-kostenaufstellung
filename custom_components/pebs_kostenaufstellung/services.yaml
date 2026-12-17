@@ -35,6 +35,12 @@ zuordnen:
     text:
       selector:
         text:
+    kennzeichen:
+      selector:
+        boolean:
+    standard:
+      selector:
+        boolean:
 
 eintrag:
   fields:
@@ -151,6 +157,10 @@ einstellungen:
       example: "2025-01-01"
       selector:
         text:
+    standard:
+      example: '{"parken": "g_kombi"}'
+      selector:
+        object:
 
 gruppen:
 

@@ -19,6 +19,12 @@
 ## Aufbau
 
 - Reine Logik ohne Home Assistant (`python -m pytest tests`): `logik.py` – Posten bauen (`posten_bauen`: Dokumente mit ihren Buchungen, Buchungen ohne Dokument, Tankungen, Ladekosten je Monat, eigene Einträge; `_paare_finden` als Sicherheitsnetz gegen doppelt Gezähltes), zuordnen (`zuordnen`, Reihenfolge im Docstring und im README), Jahresbeiträge (`jahresbeitrag_erkennen`, `anteile`), auswerten (`auswerten`: je Gruppe und Jahr Summe, Kategorien, Ø, Monatsreihen bezahlt/verteilt, €/km), Entscheidungen für den Assistenten (`entscheidungen`, `entscheiden`), Speicher prüfen (`speicher_sauber`), Gruppen und Einträge ändern.
+- Ab 1.1.0: Kennzeichen (`logik.kennzeichen`, `_kz_kompakt`; Posten-Feld `kennzeichen` nur in
+  `KENNZEICHEN_KATEGORIEN`, sonst sind es Parkplatznamen), Stichwort-Kennzeichen passen in jeder Schreibweise
+  (`_wort_passt`); kurze Gruppennamen nur bei Auto-Buchungen (`_name_passt`); Sammel-Kategorien im Konto
+  (`KONTO_ALLGEMEIN`): Kategorie zuerst aus dem Text; Standard je Kategorie in `einstellungen.standard`
+  (`standard_setzen`, nicht für `STANDARD_NICHT`); „Zu entscheiden“ bündelt je Vertrag (`v:`) und Empfänger (`n:`,
+  `_buendel`), Knöpfe je Fahrzeug (`g:<Gruppe>` aus `vorschlag.gruppen`), Felder `kennzeichen`/`standard`.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

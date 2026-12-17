@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_kostenaufstellung"
 NAME = "peBs Kostenaufstellung"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kostenaufstellung"
 
 SPEICHER_VERSION = 1
@@ -60,9 +60,10 @@ KATEGORIEN: list[dict[str, Any]] = [
      "konto": ["Mobilitaet/Tanken"], "woerter": ["tankstelle", "benzin", "diesel", "kraftstoff", "super e10"]},
     {"id": "laden", "name": "Laden", "icon": "mdi:ev-station", "arten": ["fahrzeug"],
      "konto": ["Mobilitaet/Laden", "Mobilitaet/eAuto laden"],
-     "woerter": ["ladestrom", "ladesäule", "ladevorgang", "ionity", "enbw mobility", "ladepark"]},
+     "woerter": ["ladestrom", "ladesäule", "ladevorgang", "laderechnung", "ionity", "enbw mobility", "ladepark"]},
     {"id": "leasing", "name": "Leasing & Finanzierung", "icon": "mdi:file-sign", "arten": ["fahrzeug"],
-     "konto": ["Mobilitaet/KFZ Finanzierung, Leasing"], "woerter": ["leasing", "kfz-finanzierung", "autokredit"]},
+     "konto": ["Mobilitaet/KFZ Finanzierung, Leasing"],
+     "woerter": ["leasing", "kfz-finanzierung", "autofinanzierung", "auto finanzierung", "autokredit"]},
     {"id": "kfz_steuer", "name": "Kfz-Steuer", "icon": "mdi:bank-outline", "arten": ["fahrzeug"], "konto": [],
      "woerter": ["kfz-steuer", "kfz steuer", "kraftfahrzeugsteuer", "hauptzollamt"], "jaehrlich": True},
     {"id": "versicherung", "name": "Versicherung", "icon": "mdi:shield-check-outline",
@@ -71,20 +72,25 @@ KATEGORIEN: list[dict[str, Any]] = [
      "woerter": ["versicherung", "haftpflicht", "teilkasko", "vollkasko", "kasko", "police"], "jaehrlich": True},
     {"id": "reifen", "name": "Reifen & Radwechsel", "icon": "mdi:tire", "arten": ["fahrzeug"], "konto": [],
      "woerter": ["reifen", "radwechsel", "räderwechsel", "rädereinlagerung", "wuchten", "felge", "winterräder",
-                 "sommerräder"]},
+                 "sommerräder", "euromaster", "vergölst"]},
     {"id": "tuev", "name": "TÜV & Prüfung", "icon": "mdi:clipboard-check-outline", "arten": ["fahrzeug"], "konto": [],
      "woerter": ["tüv", "hauptuntersuchung", "dekra", "gtü", "abgasuntersuchung", "hu/au", "kues"]},
-    {"id": "werkstatt", "name": "Werkstatt & Service", "icon": "mdi:car-wrench", "arten": ["fahrzeug"],
-     "konto": ["Mobilitaet/Auto"],
-     "woerter": ["werkstatt", "inspektion", "ölwechsel", "autohaus", "kfz-service", "kfz-werkstatt", "bremsen",
-                 "zahnriemen", "wartung", "reparatur", "kundendienst"]},
+    {"id": "werkstatt", "name": "Werkstatt & Service", "icon": "mdi:car-wrench", "arten": ["fahrzeug"], "konto": [],
+     "woerter": ["werkstatt", "*werkstatt", "inspektion", "ölwechsel", "autohaus", "kfz-service", "autoservice",
+                 "auto service", "bremsen", "zahnriemen", "wartung", "reparatur", "kundendienst", "karosserie",
+                 "a.t.u", "pitstop", "bosch car service"]},
     {"id": "pflege", "name": "Pflege & Waschen", "icon": "mdi:car-wash", "arten": ["fahrzeug"], "konto": [],
-     "woerter": ["waschanlage", "autowäsche", "waschstraße", "waschpark", "aufbereitung", "car wash"]},
+     "woerter": ["waschanlage", "*waschanlage", "autowäsche", "autowasch", "waschstraße", "waschpark", "waschbox",
+                 "aufbereitung", "car wash", "carwash", "car-wash"]},
     {"id": "parken", "name": "Parken & Maut", "icon": "mdi:parking", "arten": ["fahrzeug"],
-     "konto": ["Mobilitaet/Parken"], "woerter": ["parkhaus", "parkschein", "parkgebühr", "easypark", "maut",
-                                                  "vignette"]},
+     "konto": ["Mobilitaet/Parken"],
+     "woerter": ["parken", "parkhaus", "*parkhaus", "parkplatz", "*parkplatz", "parkgebühr", "parkschein",
+                 "parkticket", "parkdepot", "parkraum", "parkgarage", "*parkgarage", "tiefgarage", "*tiefgarage",
+                 "park & ride", "park and ride", "p+r", "park service", "contipark", "easypark", "apcoa", "q-park",
+                 "parkster", "paybyphone", "airpark", "*airpark", "maut", "vignette", "sanef", "autoroutes", "vinci",
+                 "asfinag", "péage", "telepass"]},
     {"id": "zubehoer", "name": "Zubehör & Teile", "icon": "mdi:car-cog", "arten": ["fahrzeug"], "konto": [],
-     "woerter": ["ersatzteil", "zubehör", "scheibenwischer", "autobatterie", "frostschutz"]},
+     "woerter": ["ersatzteil", "zubehör", "scheibenwischer", "autobatterie", "frostschutz", "autodoc", "kfzteile"]},
     {"id": "schaden", "name": "Schaden & Unfall", "icon": "mdi:car-emergency", "arten": ["fahrzeug"], "konto": [],
      "woerter": ["unfall", "schadensfall", "gutachten", "abschlepp", "steinschlag"]},
     {"id": "handwerker", "name": "Handwerker", "icon": "mdi:account-hard-hat-outline", "arten": ["haus"],
@@ -102,17 +108,37 @@ KATEGORIEN: list[dict[str, Any]] = [
      "jaehrlich": True},
     {"id": "anwalt", "name": "Anwalt & Recht", "icon": "mdi:scale-balance", "arten": ["fahrzeug", "haus", "sonstiges"],
      "konto": [], "woerter": ["rechtsanwalt", "anwalt", "kanzlei", "gericht", "notar", "mahnbescheid"]},
+    # ab 1.1.0 – Prämien vor dem Automobilclub („Club THG-Bonus“ ist eine Prämie)
+    {"id": "praemie", "name": "Prämien & Förderung", "icon": "mdi:cash-plus", "arten": ["fahrzeug", "haus"],
+     "konto": [], "woerter": ["thg", "treibhausgasquote", "umweltbonus", "förderprogramm", "kfw-zuschuss", "bafa"]},
+    {"id": "bussgeld", "name": "Bußgeld & Strafzettel", "icon": "mdi:alert-octagon-outline", "arten": ["fahrzeug"],
+     "konto": [], "woerter": ["bußgeld", "bussgeldstelle", "*bussgeldstelle", "verwarnungsgeld", "verwarngeld",
+                              "strafzettel", "ordnungswidrigkeit"]},
+    {"id": "club", "name": "Automobilclub & Schutzbrief", "icon": "mdi:card-account-details-outline",
+     "arten": ["fahrzeug"], "konto": [], "jaehrlich": True,
+     "woerter": ["adac", "automobilclub", "auto club", "autoclub", "acv", "avd", "schutzbrief", "pannenhilfe",
+                 "pannenschutz"]},
     {"id": "sonstiges", "name": "Sonstiges", "icon": "mdi:dots-horizontal-circle-outline",
      "arten": ["fahrzeug", "haus", "sonstiges"], "konto": [], "woerter": []},
 ]
 KATEGORIE_SONSTIGES = "sonstiges"
 # Kategorien, deren Buchungen ohne Gruppe unter „Zu entscheiden“ kommen (Tanken und Laden nur vor dem Fahrtenbuch)
-BEOBACHTEN = ("benzin", "laden", "leasing", "kfz_steuer", "werkstatt", "parken", "garten", "instandhaltung", "abgaben")
-# Versicherungen sind viele – nur die Kfz- und Gebäudeversicherung (Kategorien aus dem Konto) kommen zur Entscheidung
-BEOBACHTEN_KONTO = ("Versicherungen/KFZ-Versicherung", "Versicherungen/Wohngebaeudeversicherung")
+BEOBACHTEN = ("benzin", "laden", "leasing", "kfz_steuer", "reifen", "tuev", "werkstatt", "pflege", "parken", "schaden",
+              "bussgeld", "club", "garten", "instandhaltung", "abgaben")
+# Kategorien aus dem Konto, deren Buchungen alle zur Entscheidung kommen (Versicherungen sind viele – nur Kfz und
+# Gebäude; „Auto“ ist bei Finanzguru alles rund ums Auto: Parken, Club, Werkstatt …)
+BEOBACHTEN_KONTO = ("Versicherungen/KFZ-Versicherung", "Versicherungen/Wohngebaeudeversicherung", "Mobilitaet/Auto")
 # Für welche Art von Gruppe eine Kategorie aus dem Konto steht (wenn die Kategorie selbst mehrere Arten hat)
 KONTO_ART = {"Versicherungen/KFZ-Versicherung": "fahrzeug", "Versicherungen/Wohngebaeudeversicherung": "haus",
-             "Wohngebaeudeversicherung": "haus"}
+             "Wohngebaeudeversicherung": "haus", "Mobilitaet/Auto": "fahrzeug"}
+# Sammel-Kategorien aus dem Konto: hier entscheidet zuerst der Text (Parkhaus, ADAC, Reifen …), dann die Kategorie
+KONTO_ALLGEMEIN = ("Mobilitaet/Auto", "Mobilitaet/Sonstiges Mobilitaet", "Finanzen/Steuern")
+# Kategorien, in deren Texten ein Kennzeichen steht (Versicherung, Steuer …) – anderswo sind es meist Parkplatznamen
+KENNZEICHEN_KATEGORIEN = ("versicherung", "kfz_steuer", "leasing", "tuev", "werkstatt", "reifen", "schaden",
+                          "bussgeld")
+# Kategorien ohne „Standard“ (Verträge gehören zu genau einem Fahrzeug; Tanken und Laden regelt das Fahrtenbuch;
+# Anwaltskosten sind zu selten und zu verschieden)
+STANDARD_NICHT = ("leasing", "kfz_steuer", "versicherung", "benzin", "laden", "anwalt")
 # Beleg und Buchung derselben Zahlung, die der Assistent nicht verbunden hat: gleicher Betrag, so viele Tage Abstand
 PAAR_TAGE = 14
 # Kategorien, die das Fahrtenbuch selbst zählt (seit es Daten hat): Buchungen dazu zählen dann nicht noch einmal

@@ -14,7 +14,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -32,7 +32,7 @@
   const QUELLE_NAME = { dok: "Beleg (peBs Assistent)", konto: "Buchung (peBs Kontoauszüge)", tank: "Tankung (Fahrtenbuch)",
     laden: "Ladekosten (Fahrtenbuch)", hand: "Eigener Eintrag" };
   const VON_NAME = { hand: "von dir", claude: "von Claude", regel: "per Regel", fahrtenbuch: "Fahrtenbuch",
-    stichwort: "Stichwort", konto: "Kategorie im Konto", name: "Name im Beleg", einzig: "einzige passende Gruppe" };
+    stichwort: "Stichwort", konto: "Kategorie im Konto", name: "Name der Gruppe", einzig: "einzige passende Gruppe", standard: "Standard der Kategorie" };
 
   // ------------------------------------------------------------------ Hilfen
   const ok = (v) => typeof v === "number" && Number.isFinite(v);
@@ -83,6 +83,11 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   };
   const norm = (s) => String(s || "").toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss");
+  // Kennzeichen ohne Trenner („AB-CD 123“ → „abcd123“) – wie in der Integration (logik._kz_kompakt)
+  const kzKompakt = (s) => {
+    const m = /^([a-z]{1,3})[ -]*([a-z]{1,2})[ -]*(\d{1,4})[eh]?$/.exec(norm(s).replace(/[^a-z0-9 -]+/g, " ").replace(/\s+/g, " ").trim());
+    return m ? m[1] + m[2] + m[3] : "";
+  };
 
   // ------------------------------------------------------------------ Diagramm: Säulen je Monat (gestapelt, SVG)
   function skala(max, n = 4) {
@@ -286,6 +291,12 @@
     .glist .gz .n { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .glist .gz button.mini { border:0; background:transparent; color:var(--secondary-text-color); cursor:pointer; padding:2px; border-radius:8px; }
     .glist .gz button.mini ha-icon { --mdc-icon-size:18px; }
+    .stdliste summary { cursor:pointer; font-size:.84rem; color:var(--secondary-text-color); margin:6px 0 4px; }
+    .stdgitter { display:grid; gap:6px; margin-bottom:6px; }
+    .stdz { display:grid; grid-template-columns:minmax(0,1fr) minmax(130px,46%); align-items:center; gap:8px; font-size:.86rem; }
+    .stdz > span { display:flex; align-items:center; gap:6px; min-width:0; }
+    .stdz ha-icon { --mdc-icon-size:18px; color:var(--secondary-text-color); flex:none; }
+    .stdz select { font:inherit; font-size:.86rem; padding:6px 8px; border-radius:10px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); width:100%; box-sizing:border-box; }
     .aus { opacity:.55; }
     a { color:var(--primary-color); }
     details.pebs-hilfe { border:1px dashed var(--divider-color); border-radius:10px; padding:6px 10px; margin:6px 0 8px; }
@@ -2292,7 +2303,7 @@
           this._markiert = key;
           this._scrollZu = `p:${key}`;
         } else {
-          this._meldungSpaeter = "Dieser Beleg zählt in der Kostenaufstellung nicht mit (keiner Gruppe zugeordnet oder vor dem Startdatum).";
+          this._meldungSpaeter = "Dieser Beleg steht hier nicht in der Liste – Tanken und Laden zählt seit seinem Start das Fahrtenbuch; sonst gehört er zu keiner Gruppe oder ist älter als das Startdatum.";
         }
       }
       if (zeichnen) this._darstellen();
@@ -2319,6 +2330,8 @@
         if (el.dataset.neu) this._darstellen(); // z. B. andere Gruppe → andere Kategorien
       } else if (el.dataset.ab !== undefined) {
         this._abNeu = el.value;
+      } else if (el.dataset.std) {
+        this._standardSetzen(el.dataset.std, el.value, el);
       }
     }
 
@@ -2541,7 +2554,7 @@
         const pa = window.pebsAssistent;
         const imAssistent = pa?.da?.(this._hass);
         aus.push(`<div class="hinweis offen"><ha-icon icon="mdi:scale-balance"></ha-icon><div><div class="t">${offen.length} ${offen.length === 1 ? "Posten" : "Posten"} noch ohne Gruppe</div>
-          <div class="klein">Werkstatt, Leasing, Kfz-Versicherung, Handwerker … – ${imAssistent ? "zuordnen geht gesammelt im peBs Assistent unter „Zu entscheiden“; Zahlungen eines Vertrags stehen dort zusammen." : "unten unter „Ohne Gruppe“ zuordnen."}</div>
+          <div class="klein">Parken, Werkstatt, Leasing, Kfz-Versicherung … – ${imAssistent ? "zuordnen geht gesammelt im peBs Assistent unter „Zu entscheiden“: Zahlungen eines Vertrags oder Empfängers zusammen, ein Knopf je Fahrzeug." : "unten unter „Ohne Gruppe“ zuordnen."} Tipp: Für Parken & Co. legst du beim Zahnrad fest, wohin es geht, wenn das Fahrzeug nicht erkennbar ist.</div>
           <div class="knoepfe">${imAssistent ? `<button class="k haupt" data-aktion="zumAssistenten"><ha-icon icon="mdi:open-in-app"></ha-icon>Im Assistenten zuordnen</button>` : ""}<button class="k" data-aktion="ohneZeigen"><ha-icon icon="mdi:format-list-bulleted"></ha-icon>Hier ansehen</button></div></div></div>`);
       }
       const st = d.stand || {};
@@ -2821,6 +2834,7 @@
       if (p.km) z.push(zeile("km-Stand", esc(zahlF(p.km))));
       if (p.kat_konto) z.push(zeile("Im Konto", esc(p.kat_konto)));
       if (p.vertrag_name) z.push(zeile("Vertrag", esc(p.vertrag_name)));
+      if ((p.kennzeichen || []).length) z.push(zeile("Kennzeichen", esc(p.kennzeichen.join(", "))));
       if (p.status === "zugeordnet" && g) {
         z.push(zeile("Zugeordnet", `${esc(g.name)} · ${esc(this._kat(p.kategorie).name)} <span class="marke ${p.von === "claude" ? "blau" : p.von === "hand" ? "gruen" : ""}">${esc(VON_NAME[p.von] || p.von || "")}</span>`));
       } else if (p.status === "offen") {
@@ -2879,7 +2893,30 @@
           <label><span>Kategorie</span><select data-f="kategorie">${this._kategorienOptionen(w.gruppe, w.kategorie, "automatisch")}</select></label>
         </div>
         ${fuerAlle.map(([k, t]) => `<label class="haken"><input type="checkbox" data-f="regel_${k}" ${w[`regel_${k}`] ? "checked" : ""}>${esc(t)} – auch künftig</label>`).join("")}
+        ${this._zuordnenExtras(p, w)}
         <div class="knoepfe"><button class="k haupt" data-aktion="zuordnenSpeichern|${esc(p.key)}"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button><button class="k" data-aktion="formZu">Abbrechen</button></div></div>`;
+    }
+
+    /* Kennzeichen merken (eins im Posten, das noch keine Gruppe hat) und Standard der Kategorie (nur, wenn es mehrere
+       Gruppen dieser Art gibt und die Kategorie einen Standard haben kann – Verträge nicht). */
+    _neuesKennzeichen(p) {
+      const kz = p.kennzeichen || [];
+      if (kz.length !== 1) return "";
+      const bekannt = new Set(this._alleGruppen().flatMap((g) => (g.stichwoerter || []).map(kzKompakt)).filter(Boolean));
+      return bekannt.has(kzKompakt(kz[0])) ? "" : kz[0];
+    }
+
+    _zuordnenExtras(p, w) {
+      const g = this._gruppe(w.gruppe);
+      if (!g) return "";
+      const teile = [];
+      const kz = g.art === "fahrzeug" ? this._neuesKennzeichen(p) : "";
+      if (kz) teile.push(`<label class="haken"><input type="checkbox" data-f="kennzeichen" ${w.kennzeichen !== false ? "checked" : ""}>Kennzeichen ${esc(kz)} merken – Zahlungen damit kommen künftig von selbst zu „${esc(g.name)}“</label>`);
+      const kid = w.kategorie || p.vorschlag?.kategorie || "";
+      const kat = (this._d?.kategorien || []).find((k) => k.id === kid);
+      const mehrere = this._alleGruppen().filter((x) => !x.aus && x.art === g.art).length > 1;
+      if (kat && kat.standard && mehrere && (kat.arten || []).includes(g.art)) teile.push(`<label class="haken"><input type="checkbox" data-f="standard" ${w.standard ? "checked" : ""}>Alles in „${esc(kat.name)}“, bei dem die Gruppe nicht erkennbar ist, künftig zu „${esc(g.name)}“</label>`);
+      return teile.join("");
     }
 
     _notizFormHtml(p) {
@@ -2947,6 +2984,7 @@
           <button class="mini" data-aktion="schieben|${esc(g.id)}|${i + 1}" ${i < gruppen.length - 1 ? "" : "disabled"} title="nach unten" aria-label="nach unten"><ha-icon icon="mdi:arrow-down"></ha-icon></button>
           <button class="mini" data-aktion="gruppeForm|${esc(g.id)}|einst" title="bearbeiten" aria-label="bearbeiten"><ha-icon icon="mdi:pencil-outline"></ha-icon></button></div>`).join("")}</div>
         ${this._form?.art === "gruppe" && (!this._form.key || this._form.ort === "einst") ? this._gruppeFormHtml() : `<div class="knoepfe"><button class="k" data-aktion="gruppeForm"><ha-icon icon="mdi:plus"></ha-icon>Gruppe</button></div>`}
+        ${this._standardHtml()}
         <h4><ha-icon icon="mdi:filter-check-outline"></ha-icon>Regeln (${regeln.length})</h4>
         ${regeln.length ? `<div class="glist">${[...regeln].reverse().map((r) => {
           const g = this._gruppe(r.gruppe);
@@ -2960,10 +2998,42 @@
         <div class="klein">Version ${esc(d.version || VERSION)} · Karte ${VERSION}</div>
         ${this._hilfe("einst", "So funktioniert's", [
           "<b>Zählen ab</b>: Ältere Buchungen und Belege bleiben draußen (Standard: 1. Januar des Vorjahrs).",
-          "<b>Gruppen</b>: Fahrzeuge, Haus oder alles andere, wofür du Kosten sammeln willst (z. B. ein Rechtsstreit). Fahrzeuge aus dem Fahrtenbuch bekommen Tankungen bzw. Ladekosten von selbst. <b>Stichwörter</b> (Kennzeichen, Vertragsnummer) ordnen Buchungen und Belege mit diesem Text der Gruppe zu. Ausgeblendete Gruppen behalten ihre Zuordnungen.",
+          "<b>Gruppen</b>: Fahrzeuge, Haus oder alles andere, wofür du Kosten sammeln willst (z. B. ein Rechtsstreit). Fahrzeuge aus dem Fahrtenbuch bekommen Tankungen bzw. Ladekosten von selbst. <b>Stichwörter</b> (Kennzeichen, Vertragsnummer) ordnen Buchungen und Belege mit diesem Text der Gruppe zu – ein Kennzeichen in jeder Schreibweise („AB-CD 123“ = „AB CD 1 23“). Ausgeblendete Gruppen behalten ihre Zuordnungen.",
+          "<b>Wenn die Gruppe nicht erkennbar ist</b> (neu in 1.1): je Kategorie ein Standard, z. B. Parken & Maut → ein Auto. Gilt nur, wenn weder Claude noch Regel, Kennzeichen, Name oder Vertrag etwas sagen. Verträge (Leasing, Versicherung, Kfz-Steuer) haben keinen Standard – sie gehören zu genau einem Fahrzeug.",
           "<b>Regeln</b> entstehen, wenn du „auch künftig“ ankreuzt oder im Assistenten einen Vertrag zuordnest; sie gelten für alle passenden Posten, auch rückwirkend. Löschen nimmt die Zuordnung zurück.",
         ])}
       </div>`;
+    }
+
+    /* Wohin eine Kategorie geht, wenn die Gruppe nicht erkennbar ist (nur Arten mit mehreren Gruppen, z. B. zwei Autos). */
+    _standardHtml() {
+      const d = this._d;
+      const aktiv = this._alleGruppen().filter((g) => !g.aus);
+      const arten = [...new Set(aktiv.map((g) => g.art))].filter((art) => aktiv.filter((g) => g.art === art).length > 1);
+      if (!arten.length) return "";
+      const std = d.einstellungen?.standard || {};
+      const kats = (d.kategorien || []).filter((k) => k.standard && (k.arten || []).some((a) => arten.includes(a)));
+      const zeilen = kats.map((k) => {
+        const wahl = aktiv.filter((g) => (k.arten || []).includes(g.art) && arten.includes(g.art));
+        return `<label class="stdz"><span><ha-icon icon="${esc(k.icon)}"></ha-icon>${esc(k.name)}</span><select data-std="${esc(k.id)}"><option value="">selbst entscheiden</option>${wahl.map((g) => `<option value="${esc(g.id)}" ${std[k.id] === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>`;
+      }).join("");
+      const n = Object.keys(std).length;
+      return `<h4><ha-icon icon="mdi:swap-horizontal"></ha-icon>Wenn die Gruppe nicht erkennbar ist${n ? ` (${n})` : ""}</h4>
+        <div class="klein">Parkhaus, Waschanlage, Automobilclub … gehören oft zu keinem bestimmten Auto. Hier legst du fest, wohin so etwas geht – sonst fragt der Assistent unter „Zu entscheiden“. Kennzeichen, Regeln und Claudes Zuordnung gehen immer vor.</div>
+        <details class="stdliste" ${n || this._stdOffen ? "open" : ""}><summary>Kategorien</summary><div class="stdgitter">${zeilen}</div></details>`;
+    }
+
+    async _standardSetzen(kat, gid, el) {
+      try {
+        const r = await this._dienst("einstellungen", { standard: { [kat]: gid } });
+        if (r?.ok === false) throw new Error(r.fehler || "Nicht gespeichert.");
+        this._stdOffen = true;
+        this._meldung?.(String(r?.text || "Gespeichert.").trim());
+        await this._laden?.();
+      } catch (err) {
+        if (el) el.value = this._d?.einstellungen?.standard?.[kat] || "";
+        this._meldung?.(`Nicht gespeichert: ${err?.message || err}`, true);
+      }
     }
 
     // ------------------------------------------------------------------ Erklärungen
@@ -2988,7 +3058,8 @@
         "Hier stehen alle Ausgaben je <b>Gruppe</b> (Fahrzeug, Haus …) und <b>Kategorie</b> (Benzin, Laden, Leasing, Versicherung, Kfz-Steuer, Werkstatt, Reifen, TÜV, Handwerker …) – mit Summen, Ø pro Monat und Jahr und bei Fahrzeugen den Kosten je km.",
         "<b>Woher:</b> Belege aus dem peBs Assistent (Rechnungen), Buchungen aus peBs Kontoauszüge, Tankungen und Ladekosten aus dem Fahrtenbuch – dazu eigene Einträge. Die Kostenaufstellung liest nur, sie ändert dort nichts.",
         "<b>Einmal gezählt:</b> Rechnung und Abbuchung derselben Zahlung sind ein Posten (Zahlungsabgleich des Assistenten; sonst gleicher Betrag, höchstens 14 Tage auseinander, ähnlicher Name). Tank- und Ladebuchungen zählen, seit es das Fahrtenbuch gibt, nur dort; davor kommen sie aus dem Konto (Tanken zum Verbrenner, Laden zum E-Auto).",
-        "<b>Zuordnung:</b> Claude ordnet neue Belege bei der Auswertung im Assistenten zu. Dazu Regeln, Stichwörter der Gruppen und die Kategorie im Konto. Was typisch für eine Gruppe ist, aber unklar bleibt (z. B. Leasing bei zwei Autos), steht im Assistenten unter „Zu entscheiden“ – Zahlungen eines Vertrags zusammen, die Wahl gilt für alle.",
+        "<b>Zuordnung:</b> Claude ordnet neue Belege bei der Auswertung im Assistenten zu. Dazu Regeln, Stichwörter der Gruppen (auch Kennzeichen), der Name der Gruppe im Vertrag („Leasing XY“), die Kategorie im Konto und der Standard je Kategorie. Was typisch für eine Gruppe ist, aber unklar bleibt (z. B. Parken bei zwei Autos), steht im Assistenten unter „Zu entscheiden“ – Zahlungen eines Vertrags oder Empfängers zusammen, mit einem Knopf je Fahrzeug.",
+        "<b>Kennzeichen lernen</b> (neu in 1.1): Steht in einer Zahlung genau ein Kennzeichen (Kfz-Versicherung, Kfz-Steuer), merkt sich die Gruppe es beim Zuordnen – alle anderen Zahlungen damit kommen dann von selbst richtig.",
         "<b>Schreiben zu Verträgen</b> (Beitragsrechnung, Bescheid), deren Zahlungen als Abbuchungen kommen, zählen nicht doppelt: Sie stehen ohne Betrag unter „Was gemacht wurde“.",
         "<b>Antippen</b>: Gruppe → Kategorien → Posten mit Quelle, Zuordnung, Notiz, Links zum Beleg und zu den Kontoauszügen. „Zuordnung ändern“ geht immer; „auch künftig“ macht eine Regel daraus. „Zählt nicht mit“ nimmt einen Posten heraus.",
         "<b>Erledigt notieren</b> (in jeder Gruppe): Einträge ohne Betrag, etwa „Radmuttern nachgezogen“ mit km-Stand. Erledigte Aufgaben aus Belegen stehen dort von selbst.",
@@ -3180,7 +3251,8 @@
       if (!w.gruppe) return this._sp.speichern(knopf, async () => "Bitte eine Gruppe wählen.");
       const p = (this._d.posten || []).find((x) => x.key === key) || {};
       const regel = w.regel_vertrag ? "vertrag" : w.regel_name ? "name" : "";
-      return this._speichern(knopf, "zuordnen", { key, gruppe: w.gruppe, kategorie: w.kategorie || "", ...(regel ? { regel } : {}) }, () => {
+      const extra = { ...(w.kennzeichen !== false && this._neuesKennzeichen(p) ? { kennzeichen: true } : {}), ...(w.standard ? { standard: true } : {}) };
+      return this._speichern(knopf, "zuordnen", { key, gruppe: w.gruppe, kategorie: w.kategorie || "", ...(regel ? { regel } : {}), ...extra }, () => {
         this._form = null;
         this._offen.add(`g:${w.gruppe}`);
         if (p.status === "offen") this._markiert = key;

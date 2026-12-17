@@ -56,6 +56,14 @@
         "text": {
           "name": "Text der Regel",
           "description": "Wörter, die im Posten stehen müssen (bei regel = text)"
+        },
+        "kennzeichen": {
+          "name": "Kennzeichen merken",
+          "description": "Das Kennzeichen im Posten als Stichwort der Gruppe merken – Zahlungen damit kommen künftig von selbst dorthin"
+        },
+        "standard": {
+          "name": "Standard der Kategorie",
+          "description": "Alles in dieser Kategorie, bei dem die Gruppe nicht erkennbar ist, künftig zu dieser Gruppe"
         }
       }
     },
@@ -185,11 +193,15 @@
     },
     "einstellungen": {
       "name": "Einstellungen",
-      "description": "Ab wann gezählt wird.",
+      "description": "Ab wann gezählt wird und wohin Kategorien gehen, wenn die Gruppe nicht erkennbar ist.",
       "fields": {
         "ab": {
           "name": "Ab",
           "description": "JJJJ-MM-TT"
+        },
+        "standard": {
+          "name": "Standard je Kategorie",
+          "description": "Kategorie → Gruppe (leer = selbst entscheiden), z. B. parken: g_kombi"
         }
       }
     },
