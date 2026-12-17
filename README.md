@@ -100,7 +100,16 @@ Reihenfolge – das Erste, was passt, gilt:
 7. ab 1.3.0: **Buchung vom Konto einer Person** (siehe oben)
 8. die **einzige passende Gruppe** (z. B. Handwerker → Haus, wenn es nur ein Haus gibt)
 9. der **Standard der Kategorie** (ab 1.1.0, Zahnrad › „Wenn die Gruppe nicht erkennbar ist“): z. B. Parken & Maut →
-   ein Auto. Nicht für Verträge (Leasing, Versicherung, Kfz-Steuer), Tanken/Laden und Anwaltskosten.
+   ein Auto. Nicht für Verträge (Leasing, Versicherung, Kfz-Steuer), Tanken/Laden und Anwaltskosten. Ab 1.8.0 stehen
+   dort alle Kategorien, für die mehrere Gruppen in Frage kommen – auch über verschiedene Arten (Steuern & Abgaben: Haus
+   oder eine Gruppe „Sonstiges“).
+
+**Parken in einer eigenen Gruppe** (ab 1.8.0): Parken & Maut gehört zu den Fahrzeugen und darf auch in eine Gruppe der
+Art „Sonstiges“, die alles Parken sammelt. Welche Art eine Buchung verlangt, bestimmen Konto und Kategorie wie bisher
+(„Sonstiges“ zählt dabei nicht mit); gehört die Kategorie außer zu dieser Art nur noch zu „Sonstiges“, kommen Gruppen
+„Sonstiges“ dazu – als Knopf unter „Zu entscheiden“ und als Standard. Was dort landet, hat die Kategorie Parken & Maut.
+Gibt es nur ein Auto und eine Gruppe „Sonstiges“, ist Parken nicht mehr „einzige passende Gruppe“, sondern wird
+gefragt, bis ein Standard gesetzt ist.
 
 „Auch künftig“ legt eine **Regel** an; die Posten, aus denen sie entsteht, folgen dann der Regel (Regel löschen nimmt sie
 zurück). Ab 1.5.0 gilt die Wahl bei Posten, die Claude oder das Fahrtenbuch zugeordnet hat, für diese Posten von Hand –

@@ -1210,9 +1210,12 @@ def _zuordnen_einer(p: dict[str, Any], sp: dict[str, Any], gruppen: list[dict[st
             return
     kk = p.get("kat_konto") or ""
     kat_allg = _kategorie_fuer(p, None)
-    # Welche Art von Gruppe passt: aus der Kategorie im Konto, sonst aus einer Kategorie, die nur zu einer Art gehört
-    art_bedarf = _art_aus_konto(kk) or (KAT[kat_allg]["arten"][0] if kat_allg and len(KAT[kat_allg]["arten"]) == 1
-                                        else None)
+    arten_kat = KAT[kat_allg]["arten"] if kat_allg else []
+    # Welche Art von Gruppe passt: aus der Kategorie im Konto, sonst aus einer Kategorie, die nur zu einer Art gehört.
+    # „Sonstiges“ zählt dabei nicht mit (ab 1.8.0): Parken & Maut bleibt eine Sache der Fahrzeuge, darf aber auch in
+    # eine eigene Gruppe „Sonstiges“ – die kommt erst in Schritt 8 dazu (passend)
+    eigen = [a for a in arten_kat if a != "sonstiges"]
+    art_bedarf = _art_aus_konto(kk) or (eigen[0] if len(eigen) == 1 else None)
     # 5. Buchungen zu Tanken und Laden, seit es das Fahrtenbuch gibt: dort schon gezählt
     if p["quelle"] == "konto" and fb_seit and p["datum"] >= fb_seit and kat_allg in FAHRTENBUCH_KATEGORIEN and \
             fb_gruppe.get("v" if kat_allg == "benzin" else "e"):
@@ -1262,8 +1265,13 @@ def _zuordnen_einer(p: dict[str, Any], sp: dict[str, Any], gruppen: list[dict[st
         return
     # Personen nie „von selbst“ als einzige passende Gruppe (dafür gibt es Beleg und Konto der Person)
     ohne_personen = [g for g in gruppen if not ist_person(g)]
-    passend = [g for g in ohne_personen if g["art"] == art_bedarf] if art_bedarf else \
-        [g for g in ohne_personen if kat_allg and g["art"] in KAT[kat_allg]["arten"]]
+    if art_bedarf:
+        # Gehört die Kategorie außer zu dieser Art nur noch zu „Sonstiges“ (Parken & Maut, Steuern & Abgaben), zählen
+        # eigene Gruppen „Sonstiges“ mit – als Knopf unter „Zu entscheiden“ und als Standard der Kategorie
+        arten_passend = {art_bedarf, "sonstiges"} if set(arten_kat) == {art_bedarf, "sonstiges"} else {art_bedarf}
+        passend = [g for g in ohne_personen if g["art"] in arten_passend]
+    else:
+        passend = [g for g in ohne_personen if g["art"] in arten_kat]
     kat = kat_allg or (KATEGORIE_SONSTIGES if art_bedarf else None)
     if kat and len(passend) == 1 and (art_bedarf or kat not in ("anwalt", KATEGORIE_SONSTIGES)):
         p.update(gruppe=passend[0]["id"], kategorie=_kategorie_fuer(p, passend[0]["art"]) or kat,

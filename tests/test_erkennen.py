@@ -159,6 +159,54 @@ def test_standard_je_kategorie():
     assert logik.speicher_sauber(roh, HEUTE)["einstellungen"]["standard"] == {}
 
 
+def test_parken_auch_in_eigener_gruppe_sonstiges():
+    """1.8.0: Parken & Maut gibt es auch für eine Gruppe „Sonstiges“ (alles Parken gesammelt). Sie steht bei Parkzahlungen
+    mit zur Wahl, kann Standard sein, und was dort landet, hat die Kategorie Parken & Maut statt Sonstiges. Sonst bleibt
+    alles: Steuern wie bisher Haus oder Gruppe „Sonstiges“, Verträge nur die Fahrzeuge."""
+    konto = [
+        _b("p1", "2026-10-01", -3.5, "Parkhaus Musterstadt", "Mobilitaet/Auto"),
+        _b("p2", "2026-10-02", -8.0, "Stadtwerke Musterstadt", "Mobilitaet/Auto", "Parkgaragengesellschaft Muster"),
+        _b("p3", "2026-10-03", -4.0, "Parkhaus Musterdorf", "Mobilitaet/Parken"),
+        _b("s1", "2026-11-16", -64.1, "Gemeinde Musterdorf", "Wohnen/Grundsteuer", "Grundsteuer 4/2026"),
+        _b("v1", "2026-01-02", -480.0, "Musterversicherung AG", "Versicherungen/KFZ-Versicherung", "Beitrag"),
+    ]
+    sp = _sp()
+    assert logik.gruppe_aendern(sp, {"name": "Parkkosten", "art": "sonstiges"})["ok"]
+    gid = next(g["id"] for g in sp["gruppen"] if g["name"] == "Parkkosten")
+    assert "parken" in [k["id"] for k in logik.kategorien_fuer("sonstiges")]
+    p = _rechnen(sp, konto)
+    for k in ("p1", "p2", "p3"):
+        assert p[f"konto:{k}"]["status"] == "offen", k
+        assert p[f"konto:{k}"]["vorschlag"]["gruppen"] == ["g_benziner", "g_stromer", gid], k
+    assert p["konto:s1"]["vorschlag"]["gruppen"] == ["g_haus", gid]
+    assert p["konto:v1"]["vorschlag"]["gruppen"] == ["g_benziner", "g_stromer"]
+    # von Hand mit „je Posten automatisch“: Kategorie Parken & Maut
+    assert logik.zuordnung_setzen(sp, ["konto:p1"], gruppe=gid, kategorie="")["ok"]
+    p = _rechnen(sp, konto)
+    assert (p["konto:p1"]["gruppe"], p["konto:p1"]["kategorie"]) == (gid, "parken")
+    # als Standard: Parken ohne erkennbares Fahrzeug kommt von selbst dorthin – Steuern bleiben offen
+    assert "Parkkosten" in logik.standard_setzen(sp, "parken", gid)
+    p = _rechnen(sp, konto)
+    for k in ("p2", "p3"):
+        assert (p[f"konto:{k}"]["gruppe"], p[f"konto:{k}"]["kategorie"], p[f"konto:{k}"]["von"]) == \
+            (gid, "parken", "standard"), k
+    assert p["konto:s1"]["status"] == "offen" and p["konto:v1"]["status"] == "offen"
+
+
+def test_parken_ein_auto_und_gruppe_sonstiges():
+    """Nur ein Auto, dazu eine Gruppe „Sonstiges“: Parken geht nicht mehr von selbst zum Auto, beide stehen zur Wahl –
+    oder der Standard entscheidet."""
+    sp = _sp(logik.gruppen_start({"v": "Benziner"}))
+    assert logik.gruppe_aendern(sp, {"name": "Parkkosten", "art": "sonstiges"})["ok"]
+    gid = next(g["id"] for g in sp["gruppen"] if g["name"] == "Parkkosten")
+    konto = [_b("p1", "2026-10-01", -3.5, "Parkhaus Musterstadt", "Mobilitaet/Auto")]
+    p = _rechnen(sp, konto)
+    assert p["konto:p1"]["status"] == "offen" and p["konto:p1"]["vorschlag"]["gruppen"] == ["g_benziner", gid]
+    logik.standard_setzen(sp, "parken", "g_benziner")
+    p = _rechnen(sp, konto)
+    assert (p["konto:p1"]["gruppe"], p["konto:p1"]["von"]) == ("g_benziner", "standard")
+
+
 def test_laden_beleg_seit_dem_fahrtenbuch_zaehlt_dort():
     dok = {"id": "d9", "titel": "Laderechnung November", "art": "Rechnung", "absender": "Muster Mobility",
            "datum": "2026-12-08", "betrag": 31.5, "richtung": "aus", "buchungen": []}

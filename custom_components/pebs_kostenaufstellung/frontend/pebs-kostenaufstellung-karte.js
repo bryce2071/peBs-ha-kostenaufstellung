@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.7.1";
+  const VERSION = "1.8.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -3346,6 +3346,20 @@
       return (this._d?.posten || []).filter((p) => this._wahl.has(p.key) && this._waehlbar(p));
     }
 
+    // Gruppen, die für eine Kategorie in Frage kommen – wie die Integration („passend“ in logik._zuordnen_einer): ihre Art
+    // gehört zur Kategorie, ohne Personen und ausgeblendete. Ab 1.8.0 bei Parken & Maut auch eine Gruppe „Sonstiges“.
+    _kandidaten(kat) {
+      const arten = kat?.arten || [];
+      return this._alleGruppen().filter((g) => !g.aus && g.art !== "person" && arten.includes(g.art));
+    }
+
+    // Standard („wenn die Gruppe nicht erkennbar ist“) für diese Gruppe anbieten: nur, wenn mehrere Gruppen in Frage kommen
+    _standardMoeglich(kat, g) {
+      if (!kat || !kat.standard || !g) return false;
+      const k = this._kandidaten(kat);
+      return k.length > 1 && k.some((x) => x.id === g.id);
+    }
+
     _katGueltig(gid, kid) {
       if (!kid) return true;
       const art = this._gruppe(gid)?.art;
@@ -3388,8 +3402,7 @@
       aus.name = gleich((p) => p.name);
       const kid = w.kategorie || gleich((p) => p.vorschlag?.kategorie || p.kategorie);
       const kat = (this._d?.kategorien || []).find((k) => k.id === kid);
-      const mehrere = this._alleGruppen().filter((x) => !x.aus && x.art === g.art).length > 1;
-      if (kat && kat.standard && mehrere && (kat.arten || []).includes(g.art)) aus.standard = kat;
+      if (this._standardMoeglich(kat, g)) aus.standard = kat;
       return aus;
     }
 
@@ -3578,8 +3591,8 @@
         <div class="knoepfe"><button class="k haupt" data-aktion="zuordnenSpeichern|${esc(p.key)}"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button><button class="k" data-aktion="formZu">Abbrechen</button></div></div>`;
     }
 
-    /* Kennzeichen merken (eins im Posten, das noch keine Gruppe hat) und Standard der Kategorie (nur, wenn es mehrere
-       Gruppen dieser Art gibt und die Kategorie einen Standard haben kann – Verträge nicht). */
+    /* Kennzeichen merken (eins im Posten, das noch keine Gruppe hat) und Standard der Kategorie (nur, wenn mehrere
+       Gruppen für die Kategorie in Frage kommen – _standardMoeglich – und sie einen Standard haben kann, Verträge nicht). */
     _neuesKennzeichen(p) {
       return this._neuesKennzeichenListe([p]);
     }
@@ -3600,8 +3613,7 @@
       if (kz) teile.push(`<label class="haken"><input type="checkbox" data-f="kennzeichen" ${w.kennzeichen !== false ? "checked" : ""}>Kennzeichen ${esc(kz)} merken – Zahlungen damit kommen künftig von selbst zu „${esc(g.name)}“</label>`);
       const kid = w.kategorie || p.vorschlag?.kategorie || "";
       const kat = (this._d?.kategorien || []).find((k) => k.id === kid);
-      const mehrere = this._alleGruppen().filter((x) => !x.aus && x.art === g.art).length > 1;
-      if (kat && kat.standard && mehrere && (kat.arten || []).includes(g.art)) teile.push(`<label class="haken"><input type="checkbox" data-f="standard" ${w.standard ? "checked" : ""}>Alles in „${esc(kat.name)}“, bei dem die Gruppe nicht erkennbar ist, künftig zu „${esc(g.name)}“</label>`);
+      if (this._standardMoeglich(kat, g)) teile.push(`<label class="haken"><input type="checkbox" data-f="standard" ${w.standard ? "checked" : ""}>Alles in „${esc(kat.name)}“, bei dem die Gruppe nicht erkennbar ist, künftig zu „${esc(g.name)}“</label>`);
       return teile.join("");
     }
 
@@ -3878,29 +3890,29 @@
           "<b>Zählen ab</b>: Ältere Buchungen und Belege bleiben draußen (Standard: 1. Januar des Vorjahrs).",
           "<b>Gruppen</b>: Fahrzeuge, Haus oder alles andere, wofür du Kosten sammeln willst (z. B. ein Rechtsstreit). Fahrzeuge aus dem Fahrtenbuch bekommen Tankungen bzw. Ladekosten von selbst. <b>Stichwörter</b> (Kennzeichen, Vertragsnummer) ordnen Buchungen und Belege mit diesem Text der Gruppe zu – ein Kennzeichen in jeder Schreibweise („AB-CD 123“ = „AB CD 1 23“). Ausgeblendete Gruppen behalten ihre Zuordnungen.",
           "<b>Kategorien aus dem Konto</b> (neu in 1.4): Im Feld einer Gruppe einen Teil des Namens tippen, z. B. „Park“ – darunter erscheinen die passenden Kategorien aus peBs Kontoauszüge. Antippen übernimmt eine als Chip (✕ nimmt sie wieder heraus), ↵ die erste bzw. die mit ↓/↑ gewählte. Buchungen dieser Kategorien kommen zu der Gruppe, wenn weder du, Claude, eine Regel noch ein Stichwort etwas anderes sagen. „schon bei …“ heißt: Eine andere Gruppe hat die Kategorie auch – dann ist die Zuordnung nicht eindeutig. Namen mit Komma (z. B. „KFZ Finanzierung, Leasing“) gehen jetzt auch.",
-          "<b>Wenn die Gruppe nicht erkennbar ist</b> (neu in 1.1): je Kategorie ein Standard, z. B. Parken & Maut → ein Auto. Gilt nur, wenn weder Claude noch Regel, Kennzeichen, Name oder Vertrag etwas sagen. Verträge (Leasing, Versicherung, Kfz-Steuer) haben keinen Standard – sie gehören zu genau einem Fahrzeug.",
+          "<b>Wenn die Gruppe nicht erkennbar ist</b> (neu in 1.1): je Kategorie ein Standard, z. B. Parken & Maut → ein Auto. Gilt nur, wenn weder Claude noch Regel, Kennzeichen, Name oder Vertrag etwas sagen. Verträge (Leasing, Versicherung, Kfz-Steuer) haben keinen Standard – sie gehören zu genau einem Fahrzeug. Neu in 1.8: Hier steht jede Kategorie, für die mehrere Gruppen in Frage kommen – bei Parken & Maut auch eine eigene Gruppe der Art „Sonstiges“ (z. B. „Parken & Maut“), bei Steuern & Abgaben das Haus und Gruppen „Sonstiges“.",
           `<b>Personen</b> (neu in 1.3): je Person im Haushalt eine Gruppe – angelegt aus den Personen in Home Assistant, weitere über die Knöpfe mit dem Namen neben „+ Gruppe“. Dorthin kommen die Belege, die der peBs Assistent dieser Person zuordnet (dort im Dokument unter „Für“ änderbar), die Buchungen ihrer eigenen Konten (Kreditkarte, PayPal …) – beides nur mit Kategorien für Personen – und (neu in 1.7) die Artikel, die laut peBs Einkäufe für sie sind. Kategorien für Personen: ${esc(this._personKategorien().map((k) => k.name).join(", "))}. An eine Person adressierte Haushaltsrechnungen (Strom, Versicherung des Hauses …) zählen nicht bei ihr, Gemeinschaftskonten auch nicht. Welche Konten und welche Kategorien von dort zählen, stellst du bei der Gruppe ein (Stift); eine einzelne Buchung nimmst du mit „Zählt nicht mit“ heraus.`,
           "<b>Regeln</b> entstehen, wenn du „auch künftig“ ankreuzt oder im Assistenten einen Vertrag zuordnest; sie gelten für alle passenden Posten, auch rückwirkend. Löschen nimmt die Zuordnung zurück.",
         ])}
       </div>`;
     }
 
-    /* Wohin eine Kategorie geht, wenn die Gruppe nicht erkennbar ist (nur Arten mit mehreren Gruppen, z. B. zwei Autos). */
+    /* Wohin eine Kategorie geht, wenn die Gruppe nicht erkennbar ist – nur, wo mehrere Gruppen in Frage kommen (z. B. zwei
+       Autos). Ab 1.8.0 wie die Integration über alle Arten der Kategorie (_kandidaten): bei Parken & Maut also auch eine
+       Gruppe „Sonstiges“, bei Steuern & Abgaben Haus und Gruppen „Sonstiges“. Personen nie – dorthin kommt nur, was Beleg
+       oder Konto der Person sagen. */
     _standardHtml() {
       const d = this._d;
-      const aktiv = this._alleGruppen().filter((g) => !g.aus);
-      // Personen nicht: dorthin kommt nur, was Beleg oder Konto der Person sagen
-      const arten = [...new Set(aktiv.map((g) => g.art))].filter((art) => art !== "person" && aktiv.filter((g) => g.art === art).length > 1);
-      if (!arten.length) return "";
       const std = d.einstellungen?.standard || {};
-      const kats = (d.kategorien || []).filter((k) => k.standard && (k.arten || []).some((a) => arten.includes(a)));
-      const zeilen = kats.map((k) => {
-        const wahl = aktiv.filter((g) => (k.arten || []).includes(g.art) && arten.includes(g.art));
+      const zeilen = (d.kategorien || []).filter((k) => k.standard).map((k) => {
+        const wahl = this._kandidaten(k);
+        if (wahl.length < 2) return "";
         return `<label class="stdz"><span><ha-icon icon="${esc(k.icon)}"></ha-icon>${esc(k.name)}</span><select data-std="${esc(k.id)}"><option value="">selbst entscheiden</option>${wahl.map((g) => `<option value="${esc(g.id)}" ${std[k.id] === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>`;
       }).join("");
+      if (!zeilen) return "";
       const n = Object.keys(std).length;
       return `<h4><ha-icon icon="mdi:swap-horizontal"></ha-icon>Wenn die Gruppe nicht erkennbar ist${n ? ` (${n})` : ""}</h4>
-        <div class="klein">Parkhaus, Waschanlage, Automobilclub … gehören oft zu keinem bestimmten Auto. Hier legst du fest, wohin so etwas geht – sonst fragt der Assistent unter „Zu entscheiden“. Kennzeichen, Regeln und Claudes Zuordnung gehen immer vor.</div>
+        <div class="klein">Parkhaus, Waschanlage, Automobilclub … gehören oft zu keinem bestimmten Auto. Hier legst du fest, wohin so etwas geht – sonst fragt der Assistent unter „Zu entscheiden“. Parken & Maut kann auch in eine eigene Gruppe der Art „Sonstiges“. Kennzeichen, Regeln und Claudes Zuordnung gehen immer vor.</div>
         <details class="stdliste" ${n || this._stdOffen ? "open" : ""}><summary>Kategorien</summary><div class="stdgitter">${zeilen}</div></details>`;
     }
 
@@ -3939,7 +3951,7 @@
         "Hier stehen alle Ausgaben je <b>Gruppe</b> (Fahrzeug, Haus …) und <b>Kategorie</b> (Benzin, Laden, Leasing, Versicherung, Kfz-Steuer, Werkstatt, Reifen, TÜV, Handwerker …) – mit Summen, Ø pro Monat und Jahr und bei Fahrzeugen den Kosten je km.",
         "<b>Woher:</b> Belege aus dem peBs Assistent (Rechnungen), Buchungen aus peBs Kontoauszüge, Tankungen und Ladekosten aus dem Fahrtenbuch – dazu eigene Einträge. Die Kostenaufstellung liest nur, sie ändert dort nichts.",
         "<b>Einmal gezählt:</b> Rechnung und Abbuchung derselben Zahlung sind ein Posten (Zahlungsabgleich des Assistenten; sonst gleicher Betrag, höchstens 14 Tage auseinander, ähnlicher Name). Tank- und Ladebuchungen zählen, seit es das Fahrtenbuch gibt, nur dort; davor kommen sie aus dem Konto (Tanken zum Verbrenner, Laden zum E-Auto). Ein Kassenzettel und seine Kartenzahlung sind ebenfalls ein Posten – auch wenn peBs Kontoauszüge die Zahlung nach den Kategorien der Artikel aufgeteilt hat.",
-        "<b>Zuordnung:</b> Claude ordnet neue Belege bei der Auswertung im Assistenten zu. Dazu Regeln, Stichwörter der Gruppen (auch Kennzeichen), der Name der Gruppe im Vertrag („Leasing XY“), die Kategorie im Konto und der Standard je Kategorie. Was typisch für eine Gruppe ist, aber unklar bleibt (z. B. Parken bei zwei Autos), steht im Assistenten unter „Zu entscheiden“ – Zahlungen eines Vertrags oder Empfängers zusammen, mit einem Knopf je Fahrzeug.",
+        "<b>Zuordnung:</b> Claude ordnet neue Belege bei der Auswertung im Assistenten zu. Dazu Regeln, Stichwörter der Gruppen (auch Kennzeichen), der Name der Gruppe im Vertrag („Leasing XY“), die Kategorie im Konto und der Standard je Kategorie. Was typisch für eine Gruppe ist, aber unklar bleibt (z. B. Parken bei zwei Autos), steht im Assistenten unter „Zu entscheiden“ – Zahlungen eines Vertrags oder Empfängers zusammen, mit einem Knopf je passender Gruppe (Fahrzeuge, bei Parken auch eine Gruppe „Sonstiges“).",
         "<b>Details zum Zuordnen</b> (neu in 1.2): Im Assistenten zeigt jeder Eintrag unter „Kosten zuordnen“ seine Zahlungen einzeln – Datum, Betrag, ganzer Verwendungszweck, Konto, Kategorie, Vertrag, gekaufte Artikel – mit Knöpfen je Zahlung (nur diese) und „In den Kontoauszügen ansehen“. „Alle → …“ ordnet alle Zahlungen des Eintrags zu. Hier in der Karte stehen dieselben Angaben in den Details eines Postens.",
         "<b>Kennzeichen lernen</b> (neu in 1.1): Steht in einer Zahlung genau ein Kennzeichen (Kfz-Versicherung, Kfz-Steuer), merkt sich die Gruppe es beim Zuordnen – alle anderen Zahlungen damit kommen dann von selbst richtig.",
         "<b>Schreiben zu Verträgen</b> (Beitragsrechnung, Bescheid), deren Zahlungen als Abbuchungen kommen, zählen nicht doppelt: Sie stehen ohne Betrag unter „Was gemacht wurde“.",
@@ -3947,6 +3959,7 @@
         "<b>Mehrere auf einmal</b> (neu in 1.5): Vor jedem Posten steht ein Haken, über jeder Liste „Alle markieren“. In „Ohne Gruppe“ und „Zählt nicht mit“ gibt es dazu eine eigene Suche – tippen, „Alle markieren“, und unten in der mitlaufenden Leiste Gruppe wählen und zuordnen (auch „Zählt nicht mit“ für alle). Mehr dazu in „Ohne Gruppe“ unter „So geht's“.",
         "<b>Erledigt notieren</b> (in jeder Gruppe): Einträge ohne Betrag, etwa „Radmuttern nachgezogen“ mit km-Stand. Erledigte Aufgaben aus Belegen stehen dort von selbst.",
         "<b>Kassenzettel</b> (neu in 1.7): Artikel, die laut peBs Einkäufe für eine bestimmte Person sind, zählen in deren Gruppe – je Kassenzettel und Kategorie ein Posten mit allen Artikeln (Drogerie & Friseur, Kleidung & Schuhe, Lebensmittel & Getränke …). Was für die Familie ist, bleibt draußen. Steht derselbe Kassenzettel hier schon als Beleg oder Buchung, zählt der nur noch ohne diese Artikel („ohne … Artikel für …“ in den Details); gehen alle Artikel an Personen, verschwindet er ganz. Ordnet der Assistent den Beleg selbst einer Person zu, zählen bei ihr nur die Artikel, die laut Kassenzettel für sie sind – der Rest ist für alle (von dir zugeordnet bleibt er bei ihr). Für wen ein Artikel ist, änderst du in peBs Einkäufe („Kassenzettel ansehen“) – hier geht „Zuordnung ändern“ oder „Zählt nicht mit“ wie bei jedem Posten.",
+        "<b>Parken in einer eigenen Gruppe</b> (neu in 1.8): Eine Gruppe der Art „Sonstiges“ kann alles Parken sammeln. Was du ihr zuordnest, hat dort die Kategorie „Parken & Maut“ statt „Sonstiges“, und bei Parkzahlungen steht sie neben den Autos zur Wahl. Soll alles Parken ohne erkennbares Auto von selbst dorthin, wähle sie beim Zahnrad unter „Wenn die Gruppe nicht erkennbar ist“ bei „Parken & Maut“ – oder setze beim Zuordnen den Haken „Alles in „Parken & Maut“ … künftig zu …“. Ein Kennzeichen in der Zahlung, eine Regel oder Claude gehen weiter vor. Gibt es nur ein Auto, geht Parken nicht mehr von selbst dorthin, sondern wird gefragt, bis ein Standard gesetzt ist.",
         "<b>Ansicht bleibt stehen (neu in 1.6):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
       ]);
     }

@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_kostenaufstellung"
 NAME = "peBs Kostenaufstellung"
-VERSION = "1.7.1"
+VERSION = "1.8.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kostenaufstellung"
 
 SPEICHER_VERSION = 1
@@ -90,7 +90,8 @@ KATEGORIEN: list[dict[str, Any]] = [
     {"id": "pflege", "name": "Pflege & Waschen", "icon": "mdi:car-wash", "arten": ["fahrzeug"], "konto": [],
      "woerter": ["waschanlage", "*waschanlage", "autowäsche", "autowasch", "waschstraße", "waschpark", "waschbox",
                  "aufbereitung", "car wash", "carwash", "car-wash"]},
-    {"id": "parken", "name": "Parken & Maut", "icon": "mdi:parking", "arten": ["fahrzeug"],
+    # ab 1.8.0 auch für eine eigene Gruppe „Sonstiges“ (z. B. alles Parken gesammelt) – logik._zuordnen_einer, Schritt 8
+    {"id": "parken", "name": "Parken & Maut", "icon": "mdi:parking", "arten": ["fahrzeug", "sonstiges"],
      "konto": ["Mobilitaet/Parken"],
      "woerter": ["parken", "parkhaus", "*parkhaus", "parkplatz", "*parkplatz", "parkgebühr", "parkschein",
                  "parkticket", "parkdepot", "parkraum", "parkgarage", "*parkgarage", "tiefgarage", "*tiefgarage",

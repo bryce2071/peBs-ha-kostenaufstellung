@@ -71,6 +71,14 @@
   ein Leerzeichen, sonst finden sich Kennungen wie `g_…` nur über den Namen (nach dem Umbenennen gar nicht, bei
   ähnlichen Namen die falsche Gruppe). Kennungen nie über `norm()` allein vergleichen. Test:
   `test_logik.test_kennung_genau_auch_nach_umbenennen`.
+- Ab 1.8.0 Parken & Maut auch für Gruppen „Sonstiges“ (`parken.arten` = fahrzeug, sonstiges): In
+  `_zuordnen_einer` zählt „sonstiges“ für `art_bedarf` nicht mit (`eigen`), damit Parken eine Auto-Buchung bleibt
+  (kurze Fahrzeugnamen, Schritt 6); in Schritt 8 kommen Gruppen „Sonstiges“ zu `passend`, wenn die Kategorie außer zu
+  `art_bedarf` nur noch zu „sonstiges“ gehört (Parken, Steuern & Abgaben – dort wie vorher). Folge: ein Auto plus eine
+  Gruppe „Sonstiges“ → Parken nicht mehr „einzig“. Karte: `_kandidaten(kat)` bildet `passend` nach (Art in
+  `kat.arten`, ohne Personen/Ausgeblendete); Standard-Zeilen beim Zahnrad und der Standard-Haken (`_standardMoeglich`)
+  nur bei mehreren Kandidaten. Tests: `test_erkennen.test_parken_auch_in_eigener_gruppe_sonstiges`,
+  `test_parken_ein_auto_und_gruppe_sonstiges`.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.
