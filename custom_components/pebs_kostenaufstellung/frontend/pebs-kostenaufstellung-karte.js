@@ -14,7 +14,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.4.0";
+  const VERSION = "1.5.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -205,7 +205,8 @@
 
   const STIL = `
     :host { display:block; }
-    ha-card { overflow:hidden; position:relative; }
+    /* clip statt hidden: schneidet genauso ab, lässt aber die Leiste „Markierte“ unten beim Blättern mitlaufen (sticky) */
+    ha-card { overflow:hidden; overflow:clip; position:relative; }
     /* Home Assistant sperrt im Dashboard das Markieren (hui-root: user-select:none) – Texte der Karte wieder markierbar */
     ha-card { -webkit-user-select:text; user-select:text; -webkit-touch-callout:default; }
     button, select, label, summary, .chips, .tip, .kopfzeile .pfeil { -webkit-user-select:none; user-select:none; }
@@ -264,11 +265,33 @@
     .posten-liste { padding:0 0 6px 28px; }
     .posten { border-bottom:1px solid var(--divider-color); }
     .posten:last-child { border-bottom:0; }
-    .pzeile { display:grid; grid-template-columns:auto minmax(0, 1fr) auto; gap:1px 8px; padding:7px 2px; cursor:pointer; align-items:center; }
+    .pzeile { display:grid; grid-template-columns:26px auto minmax(0, 1fr) auto; gap:1px 8px; padding:7px 2px; cursor:pointer; align-items:center; }
+    .pzeile > .wahl, .pzeile > .wahl-leer { grid-row:span 2; align-self:center; }
     .pzeile .d { font-size:.74rem; color:var(--secondary-text-color); font-variant-numeric:tabular-nums; white-space:nowrap; }
     .pzeile .t { font-size:.88rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:flex; align-items:center; gap:5px; }
     .pzeile .t ha-icon { --mdc-icon-size:15px; color:var(--secondary-text-color); flex:none; }
-    .pzeile .u { grid-column:2 / 4; font-size:.74rem; color:var(--secondary-text-color); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .pzeile .u { grid-column:3 / 5; font-size:.74rem; color:var(--secondary-text-color); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    /* Mehrfachauswahl (ab 1.5.0): Haken je Posten, „Alle markieren“ über jeder Liste, Leiste unten */
+    .wahl { width:32px; height:32px; margin:-6px -3px -6px -3px; padding:0; border:0; border-radius:8px; background:transparent; color:var(--secondary-text-color); cursor:pointer; display:inline-flex; align-items:center; justify-content:center; flex:none; box-sizing:border-box; }
+    .wahl ha-icon { --mdc-icon-size:21px; }
+    .wahl[aria-checked="true"], .wahl[aria-checked="mixed"], .wahl-alle .wahl.an { color:var(--primary-color); }
+    button.wahl:hover, button.wahl:focus-visible { background:rgba(127,127,127,.14); outline:none; }
+    .posten.gewaehlt { background:rgba(var(--rgb-primary-color, 3, 169, 244), .08); border-radius:8px; }
+    .wahl-kopf { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:6px 2px; border-bottom:1px solid var(--divider-color); }
+    button.wahl-alle { display:inline-flex; align-items:center; gap:8px; border:0; background:transparent; padding:0; font:inherit; font-size:.82rem; color:var(--primary-color); cursor:pointer; text-align:left; }
+    button.wahl-alle:focus-visible { outline:2px solid var(--primary-color); outline-offset:2px; border-radius:8px; }
+    .liste-suche { margin:2px 0 4px; }
+    .wahl-unten { position:sticky; bottom:8px; z-index:4; margin:14px 0 0; padding:10px 12px; border:1px solid var(--primary-color); border-radius:14px; background:var(--card-background-color, #fff); box-shadow:0 4px 18px rgba(0,0,0,.22); }
+    .wahl-unten .wl-kopf { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; font-size:.9rem; }
+    .wahl-unten .wl-kopf > ha-icon { --mdc-icon-size:20px; color:var(--primary-color); flex:none; }
+    .wahl-unten .wl-kopf .rechts { margin-left:auto; }
+    .wahl-unten .feld { margin:8px 0 2px; grid-template-columns:repeat(auto-fill, minmax(min(220px, 100%), 1fr)); max-width:720px; }
+    .wahl-unten label.haken { margin:4px 0; }
+    .wahl-unten.fertig { display:flex; align-items:center; gap:8px; border-color:${GRUEN}; font-size:.9rem; }
+    .wahl-unten.fertig > ha-icon { --mdc-icon-size:22px; color:${GRUEN}; flex:none; }
+    .wahl-unten.fertig > span { flex:1; min-width:0; }
+    .wahl-unten button.mini { border:0; background:transparent; color:var(--secondary-text-color); cursor:pointer; padding:4px; border-radius:8px; display:inline-flex; }
+    .wahl-unten button.mini ha-icon { --mdc-icon-size:18px; }
     .pzeile .b { font-variant-numeric:tabular-nums; font-weight:600; font-size:.88rem; white-space:nowrap; text-align:right; }
     .pzeile .b.minus { color:${GRUEN}; }
     .pzeile .b.info { font-weight:400; color:var(--secondary-text-color); }
@@ -354,6 +377,8 @@
     .stdz ha-icon { --mdc-icon-size:18px; color:var(--secondary-text-color); flex:none; }
     .stdz select { font:inherit; font-size:.86rem; padding:6px 8px; border-radius:10px; border:1px solid var(--divider-color); background:var(--card-background-color); color:var(--primary-text-color); width:100%; box-sizing:border-box; }
     .aus { opacity:.55; }
+    .aus-liste > .posten { opacity:.55; }
+    .aus-liste > .posten.gewaehlt { opacity:.85; }
     a { color:var(--primary-color); }
     details.pebs-hilfe { border:1px dashed var(--divider-color); border-radius:10px; padding:6px 10px; margin:6px 0 8px; }
     details.pebs-hilfe > summary { cursor:pointer; list-style:none; display:flex; gap:6px; align-items:center; color:var(--primary-color); font-size:.86rem; font-weight:500; }
@@ -2173,6 +2198,13 @@
       this._einst = false;
       this._markiert = "";
       this._bestaetigen = "";
+      // Mehrfachauswahl (ab 1.5.0): Haken je Posten, Suche in „Ohne Gruppe“ und „Zählt nicht mit“, Leiste unten
+      this._wahl = new Set(); // markierte Posten (Schlüssel)
+      this._wahlWerte = { gruppe: "", kategorie: "" }; // Leiste unten: Gruppe, Kategorie, Kästchen
+      this._wahlFertig = null; // { text, bis } – Rückmeldung in der Leiste nach dem Zuordnen
+      this._listenSuche = { ohne: "", aus: "" }; // Suche in der Liste
+      this._listen = {}; // beim Darstellen: Liste → wählbare Posten darin (für „Alle markieren“)
+      this._gezeigt = new Set(); // beim Darstellen: Posten, die gerade zu sehen sind
       this.shadowRoot.addEventListener("click", (e) => this._klick(e));
       this.shadowRoot.addEventListener("change", (e) => this._aenderung(e));
       this.shadowRoot.addEventListener("input", (e) => this._eingabe(e));
@@ -2294,6 +2326,11 @@
       } catch (e) {
         this._fehler = `Daten nicht lesbar: ${e.message || e}`;
       }
+      if (this._d && this._wahl.size) {
+        // Markierte, die es nicht mehr gibt (oder die nicht mehr wählbar sind), fallen heraus
+        const da = new Set((this._d.posten || []).filter((p) => this._waehlbar(p)).map((p) => p.key));
+        for (const k of [...this._wahl]) if (!da.has(k)) this._wahl.delete(k);
+      }
       if (this._d && !this._jahr) this._jahr = String(new Date().getFullYear());
       if (!hintergrund) this._sprungLesen(false);
       if (hintergrund && this._beschaeftigt()) {
@@ -2355,6 +2392,7 @@
           this._jahr = (p.monat_fest || p.datum).slice(0, 4);
           this._ansicht = "gruppen";
           this._suche = "";
+          this._listenSuche = { ohne: "", aus: "" }; // sonst versteckt die Suche in der Liste den Posten
           if (p.status === "zugeordnet" && p.gruppe) {
             this._offen.add(`g:${p.gruppe}`);
             if (p.betrag === null || p.betrag === undefined) this._offen.add(`chronik:${p.gruppe}`);
@@ -2386,6 +2424,18 @@
 
     _aenderung(e) {
       const el = e.target;
+      if (el.dataset.w !== undefined) {
+        // Leiste unten (Markierte): Gruppe, Kategorie, Kästchen
+        const f = el.dataset.w;
+        const w = this._wahlWerte;
+        w[f] = el.type === "checkbox" ? el.checked : el.value;
+        if (f === "gruppe" && !this._katGueltig(w.gruppe, w.kategorie)) w.kategorie = "";
+        if (f === "gruppe" || f === "kategorie") this._darstellen(); // andere Kategorien bzw. Kästchen
+        return;
+      }
+      if (el.dataset.f === "gruppe" && this._form?.art === "zuordnen" && !this._katGueltig(el.value, this._form.werte.kategorie)) {
+        this._form.werte.kategorie = ""; // Kategorie der vorigen Gruppe passt nicht – wieder „automatisch“
+      }
       if (el.dataset.fl && this._form) {
         // Liste im Formular (Konten bzw. Kategorien einer Person): Häkchen an = in der Liste
         const liste = new Set(this._form.werte[el.dataset.fl] || []);
@@ -2413,6 +2463,11 @@
         this._form.werte.konto_suche = el.value;
         this._kontoAktiv = -1;
         this._kontoNeuZeigen(false);
+      } else if (el.dataset.lsuche) {
+        // Suche in einer Liste („Ohne Gruppe“, „Zählt nicht mit“) – nur diese Liste, die Seite springt nicht
+        this._listenSuche[el.dataset.lsuche] = el.value;
+        clearTimeout(this._sucheTimer);
+        this._sucheTimer = setTimeout(() => this._darstellen(), 250);
       } else if (el.dataset.f && this._form && el.type !== "checkbox") {
         this._form.werte[el.dataset.f] = el.value;
       }
@@ -2507,12 +2562,38 @@
       return per.jahr === "alle" ? m >= per.von : m.slice(0, 4) === per.jahr;
     }
 
-    _passtSuche(p) {
-      const s = norm(this._suche).trim();
+    // Wonach die Suche schaut: Titel, Verwendungszweck, Notiz, Empfänger, Kategorie (im Konto, hier, Vorschlag), Vertrag,
+    // Konto, Gekauftes, Kennzeichen, Gruppe, Betrag („4,00“ und „4.00“) und Datum („12.11.26“, „12.11.2026“)
+    _suchText(p) {
+      if (!this._suchCache) this._suchCache = new WeakMap(); // je Datenstand (neue Daten = neue Posten)
+      let t = this._suchCache.get(p);
+      if (t === undefined) {
+        const v = p.vorschlag || {};
+        const b = ok(p.betrag) ? p.betrag : ok(p.betrag_info) ? p.betrag_info : null;
+        t = norm([p.titel, p.unter, p.notiz, p.name, p.gegenpartei, p.zweck, p.kat_konto, p.vertrag_name, p.konto,
+          p.bestellung, (p.kennzeichen || []).join(" "), p.kategorie ? this._kat(p.kategorie).name : "",
+          this._gruppe(p.gruppe)?.name, v.name, v.gruppe ? this._gruppe(v.gruppe)?.name : "",
+          v.kategorie ? this._kat(v.kategorie).name : "", v.grund,
+          b !== null ? `${zahlF(b, 2)} ${b.toFixed(2)}` : "", p.datum ? `${datum(p.datum)} ${datumK(p.datum)}` : ""].join(" "));
+        this._suchCache.set(p, t);
+      }
+      return t;
+    }
+
+    _passtWorte(p, suche) {
+      const s = norm(suche).trim();
       if (!s) return true;
-      const text = norm([p.titel, p.unter, p.notiz, p.name, p.kat_konto, p.vertrag_name, this._kat(p.kategorie).name,
-        this._gruppe(p.gruppe)?.name].join(" "));
+      const text = this._suchText(p);
       return s.split(/\s+/).every((w) => text.includes(w));
+    }
+
+    _passtSuche(p) {
+      return this._passtWorte(p, this._suche);
+    }
+
+    // Suche in einer Liste (ab 1.5.0): „ohne“ bzw. „aus“
+    _passtListe(p, liste) {
+      return this._passtWorte(p, this._listenSuche[liste] || "");
     }
 
     _posten(filter) {
@@ -2552,10 +2633,13 @@
       }
       // Fokus und Schreibmarke eines Felds über das Neuzeichnen retten
       const aktiv = root.activeElement;
-      const fokus = aktiv && (aktiv.dataset?.f || aktiv.dataset?.suche !== undefined || aktiv.dataset?.ab !== undefined)
-        ? { sel: aktiv.dataset.f ? `[data-f="${aktiv.dataset.f}"]` : aktiv.dataset.suche !== undefined ? "[data-suche]" : "[data-ab]", a: aktiv.selectionStart, b: aktiv.selectionEnd }
-        : null;
+      const ds = aktiv?.dataset || {};
+      const sel = ds.f ? `[data-f="${CSS.escape(ds.f)}"]` : ds.suche !== undefined ? "[data-suche]" : ds.ab !== undefined ? "[data-ab]"
+        : ds.lsuche ? `[data-lsuche="${CSS.escape(ds.lsuche)}"]` : ds.w ? `[data-w="${CSS.escape(ds.w)}"]` : "";
+      const fokus = sel ? { sel, a: aktiv.selectionStart, b: aktiv.selectionEnd } : null;
       let inhalt = "";
+      this._listen = {};
+      this._gezeigt = new Set();
       try {
         inhalt = this._inhaltHtml();
       } catch (e) {
@@ -2614,6 +2698,7 @@
       teile.push(this._ueberblickHtml());
       teile.push(this._ansicht === "kategorien" ? this._kategorienHtml() : this._gruppenHtml());
       teile.push(this._ohneHtml());
+      teile.push(this._wahlLeisteHtml()); // zuletzt: braucht, was oben zu sehen ist (this._gezeigt)
       return teile.join("");
     }
 
@@ -2626,7 +2711,7 @@
         const pa = window.pebsAssistent;
         const imAssistent = pa?.da?.(this._hass);
         aus.push(`<div class="hinweis offen"><ha-icon icon="mdi:scale-balance"></ha-icon><div><div class="t">${offen.length} ${offen.length === 1 ? "Posten" : "Posten"} noch ohne Gruppe</div>
-          <div class="klein">Parken, Werkstatt, Leasing, Kfz-Versicherung … – ${imAssistent ? "zuordnen geht gesammelt im peBs Assistent unter „Zu entscheiden“: Zahlungen eines Vertrags oder Empfängers zusammen, ein Knopf je Fahrzeug." : "unten unter „Ohne Gruppe“ zuordnen."} Tipp: Für Parken & Co. legst du beim Zahnrad fest, wohin es geht, wenn das Fahrzeug nicht erkennbar ist.</div>
+          <div class="klein">Parken, Werkstatt, Leasing, Kfz-Versicherung … – ${imAssistent ? "zuordnen geht gesammelt im peBs Assistent unter „Zu entscheiden“: Zahlungen eines Vertrags oder Empfängers zusammen, ein Knopf je Fahrzeug." : "unten unter „Ohne Gruppe“ zuordnen."} Mehrere auf einmal: in „Ohne Gruppe“ suchen, „Alle markieren“, Gruppe wählen. Tipp: Für Parken & Co. legst du beim Zahnrad fest, wohin es geht, wenn das Fahrzeug nicht erkennbar ist.</div>
           <div class="knoepfe">${imAssistent ? `<button class="k haupt" data-aktion="zumAssistenten"><ha-icon icon="mdi:open-in-app"></ha-icon>Im Assistenten zuordnen</button>` : ""}<button class="k" data-aktion="ohneZeigen"><ha-icon icon="mdi:format-list-bulleted"></ha-icon>Hier ansehen</button></div></div></div>`);
       }
       const st = d.stand || {};
@@ -2766,7 +2851,7 @@
               <ha-icon class="pfeil" icon="mdi:chevron-down"></ha-icon>
               <div class="balken"><div style="width:${Math.max(2, (Math.abs(v) / max) * 100).toFixed(1)}%;background:${farbe(k)}"></div></div>
             </div>
-            ${auf ? `<div class="posten-liste">${liste.map((p) => this._postenHtml(p)).join("")}</div>` : ""}
+            ${auf ? this._listeHtml(liste, `k:${g.id}:${k}`) : ""}
           </div>`;
         }).join(""));
       } else if (!posten.length) {
@@ -2811,7 +2896,7 @@
         <div class="katzeile" data-aktion="auf|chronik:${esc(g.id)}" role="button"><ha-icon icon="mdi:history"></ha-icon><span class="n">Was gemacht wurde <span class="klein">(${eintraege.length})</span></span><span class="b"></span><ha-icon class="pfeil" icon="mdi:chevron-down"></ha-icon></div>
         <div class="chronik">${anzeige.map((c) => `<div class="ce"><span class="d">${esc(datumK(c.datum))}</span><ha-icon icon="${c.icon}"></ha-icon><div><button class="link" data-aktion="zeige|${esc(c.key)}">${esc(c.text)}</button>${c.x ? `<div class="x">${esc(c.x)}</div>` : ""}</div></div>`).join("")}
         ${!auf && eintraege.length > 3 ? `<button class="link klein" data-aktion="auf|chronik:${esc(g.id)}">alle ${eintraege.length} zeigen</button>` : ""}</div>
-        ${auf ? `<div class="posten-liste">${posten.filter((p) => p.betrag === null || p.betrag === undefined).map((p) => this._postenHtml(p)).join("")}</div>` : ""}
+        ${auf ? this._listeHtml(posten.filter((p) => p.betrag === null || p.betrag === undefined), `chronik:${g.id}`) : ""}
       </div>`;
     }
 
@@ -2838,35 +2923,146 @@
             <ha-icon class="pfeil" icon="mdi:chevron-double-down"></ha-icon>
           </div>
           <div style="padding:0 12px 6px"><div class="katzeile" style="cursor:default;padding:0"><span></span><div class="balken"><div style="width:${Math.max(2, (Math.abs(v) / max) * 100).toFixed(1)}%;background:var(--primary-color)"></div></div></div></div>
-          ${auf ? `<div class="gruppe-inhalt"><div class="posten-liste" style="padding-left:0">${liste.map((p) => this._postenHtml(p, true)).join("")}</div></div>` : ""}
+          ${auf ? `<div class="gruppe-inhalt">${this._listeHtml(liste, `kk:${k}`, { stil: "padding-left:0", mitGruppe: true })}</div>` : ""}
         </div>`;
       }).join("");
     }
 
     // ------------------------------------------------------------------ Ohne Gruppe und ausgeschlossen
     _ohneHtml() {
-      const offen = (this._d.posten || []).filter((p) => p.status === "offen" && this._fuerKarte(p) && this._passtSuche(p));
-      const aus = (this._d.posten || []).filter((p) => p.status === "aus" && this._fuerKarte(p) && this._passtSuche(p) && this._imZeitraum(p));
+      const offenAlle = (this._d.posten || []).filter((p) => p.status === "offen" && this._fuerKarte(p) && this._passtSuche(p));
+      const ausAlle = (this._d.posten || []).filter((p) => p.status === "aus" && this._fuerKarte(p) && this._passtSuche(p) && this._imZeitraum(p));
       const teile = [];
-      if (offen.length) {
-        const auf = this._offen.has("ohne");
-        teile.push(`<div class="gruppe ${auf ? "auf" : ""}" style="--gfarbe:#f47230" data-anker="ohne">
-          <div class="kopfzeile" data-aktion="auf|ohne" role="button"><div class="sym" style="background:#f47230"><ha-icon icon="mdi:help-circle-outline"></ha-icon></div>
-            <div class="mitte"><div class="n">Ohne Gruppe</div><div class="u">noch zu entscheiden – alle Zeiträume</div></div>
-            <div class="b">${offen.length}<small>Posten</small></div><ha-icon class="pfeil" icon="mdi:chevron-double-down"></ha-icon></div>
-          ${auf ? `<div class="gruppe-inhalt"><div class="posten-liste" style="padding-left:0">${offen.map((p) => this._postenHtml(p)).join("")}</div></div>` : ""}
-        </div>`);
+      // Kopf mit „n markiert“; aufgeklappt: Suche in der Liste, „Alle markieren“, Posten
+      const bereich = (id, alle, kopf, inhaltVor = "") => {
+        const auf = this._offen.has(id);
+        const liste = alle.filter((p) => this._passtListe(p, id));
+        const n = alle.filter((p) => this._wahl.has(p.key)).length;
+        return `<div class="gruppe ${auf ? "auf" : ""}" ${kopf.farbe ? `style="--gfarbe:${kopf.farbe}"` : ""} data-anker="${id}">
+          <div class="kopfzeile" data-aktion="auf|${id}" role="button" aria-expanded="${auf ? "true" : "false"}"><div class="sym" style="background:${kopf.farbe || "var(--secondary-text-color)"}"><ha-icon icon="${kopf.icon}"></ha-icon></div>
+            <div class="mitte"><div class="n">${kopf.name}</div><div class="u">${kopf.unter}${n ? ` · ${n} markiert` : ""}</div></div>
+            <div class="b">${alle.length}<small>Posten</small></div><ha-icon class="pfeil" icon="mdi:chevron-double-down"></ha-icon></div>
+          ${auf ? `<div class="gruppe-inhalt">${this._listeSucheHtml(id, kopf.suche, liste.length, alle.length)}${inhaltVor}
+            ${liste.length ? this._listeHtml(liste, id, { stil: "padding-left:0", klasse: kopf.klasse || "" }) : `<div class="leer">Nichts gefunden.</div>`}</div>` : ""}
+        </div>`;
+      };
+      if (offenAlle.length) {
+        teile.push(bereich("ohne", offenAlle, { name: "Ohne Gruppe", unter: "noch zu entscheiden – alle Zeiträume", icon: "mdi:help-circle-outline",
+          farbe: "#f47230", suche: "In „Ohne Gruppe“ suchen – Name, Text, Kategorie, Betrag …" }, this._hilfeWahl()));
       }
-      if (aus.length) {
-        const auf = this._offen.has("aus");
-        teile.push(`<div class="gruppe ${auf ? "auf" : ""}" data-anker="aus">
-          <div class="kopfzeile" data-aktion="auf|aus" role="button"><div class="sym" style="background:var(--secondary-text-color)"><ha-icon icon="mdi:eye-off-outline"></ha-icon></div>
-            <div class="mitte"><div class="n">Zählt nicht mit</div><div class="u">von dir oder per Regel ausgeschlossen</div></div>
-            <div class="b">${aus.length}<small>Posten</small></div><ha-icon class="pfeil" icon="mdi:chevron-double-down"></ha-icon></div>
-          ${auf ? `<div class="gruppe-inhalt"><div class="posten-liste aus" style="padding-left:0">${aus.map((p) => this._postenHtml(p)).join("")}</div></div>` : ""}
-        </div>`);
+      if (ausAlle.length) {
+        teile.push(bereich("aus", ausAlle, { name: "Zählt nicht mit", unter: "von dir oder per Regel ausgeschlossen", icon: "mdi:eye-off-outline",
+          suche: "In „Zählt nicht mit“ suchen …", klasse: "aus-liste" }));
       }
       return teile.join("");
+    }
+
+    // ------------------------------------------------------------------ Mehrfachauswahl (ab 1.5.0)
+    // Wählbar ist alles außer eigenen Einträgen (deren Gruppe ändert „Bearbeiten“)
+    _waehlbar(p) {
+      return !!p && p.quelle !== "hand";
+    }
+
+    _wahlPosten() {
+      if (!this._wahl.size) return [];
+      return (this._d?.posten || []).filter((p) => this._wahl.has(p.key) && this._waehlbar(p));
+    }
+
+    _katGueltig(gid, kid) {
+      if (!kid) return true;
+      const art = this._gruppe(gid)?.art;
+      const k = (this._d?.kategorien || []).find((x) => x.id === kid);
+      return !!k && (!art || (k.arten || []).includes(art));
+    }
+
+    // Suchfeld über einer Liste („Ohne Gruppe“, „Zählt nicht mit“) – filtert nur diese Liste
+    _listeSucheHtml(id, platzhalter, n, gesamt) {
+      const s = this._listenSuche[id] || "";
+      return `<div class="leiste liste-suche"><div class="suche"><input type="search" data-lsuche="${esc(id)}" placeholder="${esc(platzhalter)}" value="${esc(s)}" aria-label="${esc(platzhalter)}"></div>${s.trim() ? `<span class="klein">${n} von ${gesamt}</span>` : ""}</div>`;
+    }
+
+    // Eine Liste von Posten – mit „Alle markieren“ obendrüber, sobald zwei darin wählbar sind
+    _listeHtml(liste, id, { klasse = "", stil = "", mitGruppe = false } = {}) {
+      const keys = liste.filter((p) => this._waehlbar(p)).map((p) => p.key);
+      this._listen[id] = keys;
+      const treffer = !!(this._listenSuche[id] || "").trim();
+      return `<div class="posten-liste ${klasse}"${stil ? ` style="${stil}"` : ""}>${keys.length >= 2 ? this._alleHtml(id, keys, treffer) : ""}${liste.map((p) => this._postenHtml(p, mitGruppe)).join("")}</div>`;
+    }
+
+    _alleHtml(id, keys, treffer) {
+      const n = keys.filter((k) => this._wahl.has(k)).length;
+      const alle = n === keys.length;
+      const icon = alle ? "mdi:checkbox-marked" : n ? "mdi:minus-box" : "mdi:checkbox-blank-outline";
+      return `<div class="wahl-kopf"><button class="wahl-alle" data-aktion="wahlAlle|${esc(id)}" role="checkbox" aria-checked="${alle ? "true" : n ? "mixed" : "false"}" title="${alle ? "Antippen hebt die Markierung dieser Liste auf" : "Alle Posten dieser Liste markieren"}"><span class="wahl ${n ? "an" : ""}"><ha-icon icon="${icon}"></ha-icon></span><span>Alle ${keys.length}${treffer ? " Treffer" : ""} markieren</span></button>${n && !alle ? `<span class="klein">${n} markiert</span>` : ""}</div>`;
+    }
+
+    // Was die Leiste zusätzlich anbietet – nur, wenn es für alle Markierten passt (wie beim einzelnen Zuordnen)
+    _wahlOptionen(liste, w) {
+      const g = this._gruppe(w.gruppe);
+      const aus = { kz: "", vertrag: "", name: "", standard: null };
+      if (!g || !liste.length) return aus;
+      const gleich = (f) => {
+        const erst = String(f(liste[0]) || "");
+        return erst && liste.every((p) => norm(f(p) || "") === norm(erst)) ? erst : "";
+      };
+      if (g.art === "fahrzeug") aus.kz = this._neuesKennzeichenListe(liste);
+      if (liste.every((p) => p.quelle === "konto") && gleich((p) => p.vertrag || p.vertrag_name)) aus.vertrag = liste[0].vertrag_name || liste[0].vertrag;
+      aus.name = gleich((p) => p.name);
+      const kid = w.kategorie || gleich((p) => p.vorschlag?.kategorie || p.kategorie);
+      const kat = (this._d?.kategorien || []).find((k) => k.id === kid);
+      const mehrere = this._alleGruppen().filter((x) => !x.aus && x.art === g.art).length > 1;
+      if (kat && kat.standard && mehrere && (kat.arten || []).includes(g.art)) aus.standard = kat;
+      return aus;
+    }
+
+    // Leiste unten, solange etwas markiert ist – läuft beim Blättern mit (sticky); danach kurz die Rückmeldung
+    _wahlLeisteHtml() {
+      const liste = this._wahlPosten();
+      if (!liste.length) {
+        const f = this._wahlFertig;
+        return f && Date.now() < f.bis ? `<div class="wahl-unten fertig" role="status"><ha-icon icon="mdi:check-circle-outline"></ha-icon><span>${esc(f.text)}</span><button class="mini" data-aktion="wahlFertigWeg" title="Schließen" aria-label="Schließen"><ha-icon icon="mdi:close"></ha-icon></button></div>` : "";
+      }
+      const w = this._wahlWerte;
+      const n = liste.length;
+      const summe = liste.reduce((a, p) => a + (ok(p.betrag) ? p.betrag : 0), 0);
+      const versteckt = liste.filter((p) => !this._gezeigt.has(p.key)).length;
+      const g = this._gruppe(w.gruppe);
+      const o = this._wahlOptionen(liste, w);
+      const haken = [];
+      if (o.kz) haken.push(`<label class="haken"><input type="checkbox" data-w="kennzeichen" ${w.kennzeichen !== false ? "checked" : ""}>Kennzeichen ${esc(o.kz)} merken – Zahlungen damit kommen künftig von selbst zu „${esc(g.name)}“</label>`);
+      if (o.vertrag) haken.push(`<label class="haken"><input type="checkbox" data-w="regel_vertrag" ${w.regel_vertrag ? "checked" : ""}>für alle Zahlungen des Vertrags „${esc(o.vertrag)}“ – auch künftig</label>`);
+      if (o.name) haken.push(`<label class="haken"><input type="checkbox" data-w="regel_name" ${w.regel_name ? "checked" : ""}>für alles von „${esc(o.name)}“ – auch künftig</label>`);
+      if (o.standard) haken.push(`<label class="haken"><input type="checkbox" data-w="standard" ${w.standard ? "checked" : ""}>Alles in „${esc(o.standard.name)}“, bei dem die Gruppe nicht erkennbar ist, künftig zu „${esc(g.name)}“</label>`);
+      const nichtAus = liste.filter((p) => p.status !== "aus").length;
+      const ausHand = liste.filter((p) => p.status === "aus" && p.von === "hand").length;
+      const handZu = liste.filter((p) => p.status === "zugeordnet" && p.von === "hand").length;
+      const teil = (m) => (m < n ? ` (${m})` : "");
+      return `<div class="wahl-unten" role="region" aria-label="Markierte Posten">
+        <div class="wl-kopf"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon><b>${n} markiert</b><span>· ${eur(summe)}</span>${versteckt ? `<span class="klein">· ${versteckt === n ? "gerade nicht zu sehen" : `davon ${versteckt} gerade nicht zu sehen`}</span>` : ""}
+          <button class="k rechts" data-aktion="wahlLeeren"><ha-icon icon="mdi:close"></ha-icon>Markierung aufheben</button></div>
+        <div class="feld">
+          <label><span>Gruppe</span><select data-w="gruppe">${this._gruppenOptionen(w.gruppe, "– Gruppe wählen –")}</select></label>
+          <label><span>Kategorie</span><select data-w="kategorie">${this._kategorienOptionen(w.gruppe, w.kategorie, "je Posten automatisch")}</select></label>
+        </div>
+        ${haken.join("")}
+        <div class="knoepfe">
+          <button class="k haupt" data-aktion="wahlZuordnen"><ha-icon icon="mdi:folder-arrow-right-outline"></ha-icon>${n} Posten zuordnen</button>
+          ${nichtAus ? `<button class="k" data-aktion="wahlAus"><ha-icon icon="mdi:close-circle-outline"></ha-icon>Zählt nicht mit${teil(nichtAus)}</button>` : ""}
+          ${ausHand ? `<button class="k" data-aktion="wahlZurueck|aus"><ha-icon icon="mdi:restore"></ha-icon>Wieder mitzählen${teil(ausHand)}</button>` : ""}
+          ${handZu ? `<button class="k" data-aktion="wahlZurueck|zu"><ha-icon icon="mdi:auto-fix"></ha-icon>Automatisch${teil(handZu)}</button>` : ""}
+        </div>
+      </div>`;
+    }
+
+    _hilfeWahl() {
+      return this._hilfe("wahl", "So geht's: mehrere auf einmal zuordnen", [
+        "<b>Haken</b> vor einem Posten markiert ihn – so viele du willst, auch in den Gruppen und unter „Zählt nicht mit“. Die Zeile selbst antippen klappt wie bisher die Details auf.",
+        "<b>Suchen</b>: hier oben in die Liste tippen – es bleiben nur die passenden Posten (Empfänger, Verwendungszweck, Notiz, Kategorie auch aus dem Vorschlag wie „Parken“, Betrag wie „4,00“, Datum wie „12.11.26“). Mehrere Wörter müssen alle passen; das ✕ leert das Feld.",
+        "<b>Alle markieren</b> über der Liste markiert alle, die gerade zu sehen sind – nach einer Suche also alle Treffer. Noch einmal antippen hebt die Markierung dieser Liste wieder auf. Bereits Markiertes bleibt markiert, auch wenn die Suche es gerade ausblendet – die Leiste sagt dann „davon … gerade nicht zu sehen“.",
+        "<b>Leiste unten</b>: Solange etwas markiert ist, läuft sie beim Blättern mit – Anzahl und Summe, darunter Gruppe und Kategorie wählen, dann „Posten zuordnen“. „Je Posten automatisch“ lässt jedem Posten seine passende Kategorie (Parken, Werkstatt …).",
+        "<b>Auch künftig</b>: Haben alle markierten Posten denselben Empfänger bzw. Vertrag, bietet die Leiste „auch künftig“ an – dann kommen auch neue Zahlungen von dort von selbst in die Gruppe (eine Regel, beim Zahnrad wieder löschbar). „Kennzeichen merken“ und „wenn die Gruppe nicht erkennbar ist“ erscheinen ebenso, wenn es für alle passt.",
+        "<b>Zählt nicht mit</b>, <b>Wieder mitzählen</b> und <b>Automatisch</b> gehen in der Leiste genauso für alle Markierten auf einmal. „Markierung aufheben“ nimmt alle Haken weg.",
+      ]);
     }
 
     // ------------------------------------------------------------------ Ein Posten
@@ -2876,8 +3072,16 @@
       const betrag = ohneBetrag ? (p.betrag_info ? `(${eur(p.betrag_info)})` : "–") : eur(p.betrag);
       const g = mitGruppe ? this._gruppe(p.gruppe) : null;
       const unter = [g ? g.name : "", p.unter].filter(Boolean).join(" · ");
-      return `<div class="posten ${this._markiert === p.key ? "markiert" : ""}" data-anker="p:${esc(p.key)}">
+      // Haken (ab 1.5.0): markieren, um mehrere auf einmal zuzuordnen – eigene Einträge ändert „Bearbeiten“
+      const waehlbar = this._waehlbar(p);
+      const an = waehlbar && this._wahl.has(p.key);
+      this._gezeigt.add(p.key);
+      const wahl = waehlbar
+        ? `<button class="wahl" data-aktion="wahl|${esc(p.key)}" role="checkbox" aria-checked="${an ? "true" : "false"}" aria-label="${esc(`Markieren: ${p.titel || "Posten"}`)}" title="Markieren – mehrere auf einmal zuordnen"><ha-icon icon="${an ? "mdi:checkbox-marked" : "mdi:checkbox-blank-outline"}"></ha-icon></button>`
+        : `<span class="wahl-leer"></span>`;
+      return `<div class="posten ${this._markiert === p.key ? "markiert" : ""} ${an ? "gewaehlt" : ""}" data-anker="p:${esc(p.key)}">
         <div class="pzeile" data-aktion="auf|p:${esc(p.key)}" role="button" aria-expanded="${auf ? "true" : "false"}">
+          ${wahl}
           <span class="d">${esc(datumK(p.datum))}</span>
           <span class="t"><ha-icon icon="${QUELLE_ICON[p.quelle] || "mdi:circle-small"}"></ha-icon>${esc(p.titel)}${p.notiz ? `<ha-icon icon="mdi:note-text-outline" title="Notiz"></ha-icon>` : ""}${p.jahr || p.zeitraum ? `<ha-icon icon="mdi:calendar-sync-outline" title="Jahresbeitrag"></ha-icon>` : ""}</span>
           <span class="b ${ohneBetrag ? "info" : p.betrag < 0 ? "minus" : ""}">${esc(betrag)}</span>
@@ -2980,7 +3184,12 @@
     /* Kennzeichen merken (eins im Posten, das noch keine Gruppe hat) und Standard der Kategorie (nur, wenn es mehrere
        Gruppen dieser Art gibt und die Kategorie einen Standard haben kann – Verträge nicht). */
     _neuesKennzeichen(p) {
-      const kz = p.kennzeichen || [];
+      return this._neuesKennzeichenListe([p]);
+    }
+
+    // Wie die Integration (logik._neues_kennzeichen): genau ein Kennzeichen in allen Posten, das noch keine Gruppe kennt
+    _neuesKennzeichenListe(liste) {
+      const kz = [...new Set(liste.flatMap((p) => p.kennzeichen || []))];
       if (kz.length !== 1) return "";
       const bekannt = new Set(this._alleGruppen().flatMap((g) => (g.stichwoerter || []).map(kzKompakt)).filter(Boolean));
       return bekannt.has(kzKompakt(kz[0])) ? "" : kz[0];
@@ -3298,7 +3507,7 @@
         const r = await this._dienst("einstellungen", { standard: { [kat]: gid } });
         if (r?.ok === false) throw new Error(r.fehler || "Nicht gespeichert.");
         this._stdOffen = true;
-        this._meldung?.(String(r?.text || "Gespeichert.").trim());
+        this._meldungSpaeter = String(r?.text || "Gespeichert.").trim(); // nach dem Neuzeichnen zeigen
         await this._laden?.();
       } catch (err) {
         if (el) el.value = this._d?.einstellungen?.standard?.[kat] || "";
@@ -3333,6 +3542,7 @@
         "<b>Kennzeichen lernen</b> (neu in 1.1): Steht in einer Zahlung genau ein Kennzeichen (Kfz-Versicherung, Kfz-Steuer), merkt sich die Gruppe es beim Zuordnen – alle anderen Zahlungen damit kommen dann von selbst richtig.",
         "<b>Schreiben zu Verträgen</b> (Beitragsrechnung, Bescheid), deren Zahlungen als Abbuchungen kommen, zählen nicht doppelt: Sie stehen ohne Betrag unter „Was gemacht wurde“.",
         "<b>Antippen</b>: Gruppe → Kategorien → Posten mit Quelle, Zuordnung, Notiz, Links zum Beleg und zu den Kontoauszügen. „Zuordnung ändern“ geht immer; „auch künftig“ macht eine Regel daraus. „Zählt nicht mit“ nimmt einen Posten heraus.",
+        "<b>Mehrere auf einmal</b> (neu in 1.5): Vor jedem Posten steht ein Haken, über jeder Liste „Alle markieren“. In „Ohne Gruppe“ und „Zählt nicht mit“ gibt es dazu eine eigene Suche – tippen, „Alle markieren“, und unten in der mitlaufenden Leiste Gruppe wählen und zuordnen (auch „Zählt nicht mit“ für alle). Mehr dazu in „Ohne Gruppe“ unter „So geht's“.",
         "<b>Erledigt notieren</b> (in jeder Gruppe): Einträge ohne Betrag, etwa „Radmuttern nachgezogen“ mit km-Stand. Erledigte Aufgaben aus Belegen stehen dort von selbst.",
       ]);
     }
@@ -3516,7 +3726,7 @@
         }
         if (r && r.ok === false) return r.fehler || "Nicht gespeichert.";
         if (danach) danach(r);
-        if (r?.text) this._meldung(r.text);
+        if (r?.text) this._meldungSpaeter = String(r.text).trim(); // nach dem Neuzeichnen zeigen, sonst ist sie gleich weg
         await this._laden();
         return true;
       });
@@ -3545,6 +3755,76 @@
 
     async _a_zurueck(key, _x, knopf) {
       return this._speichern(knopf, "zuordnen", { key, zurueck: true });
+    }
+
+    // ------------------------------------------------------------------ Mehrere auf einmal (ab 1.5.0)
+    _a_wahl(key) {
+      if (this._wahl.has(key)) this._wahl.delete(key);
+      else this._wahl.add(key);
+      this._wahlFertig = null;
+      this._darstellen();
+    }
+
+    // „Alle markieren“ einer Liste: alle zu sehenden markieren – sind schon alle markiert, die Markierung aufheben
+    _a_wahlAlle(id) {
+      const keys = this._listen[id] || [];
+      if (!keys.length) return;
+      const alle = keys.every((k) => this._wahl.has(k));
+      for (const k of keys) {
+        if (alle) this._wahl.delete(k);
+        else this._wahl.add(k);
+      }
+      this._wahlFertig = null;
+      this._darstellen();
+    }
+
+    _a_wahlLeeren() {
+      this._wahl.clear();
+      this._darstellen();
+    }
+
+    _a_wahlFertigWeg() {
+      this._wahlFertig = null;
+      this.shadowRoot.querySelector(".wahl-unten.fertig")?.remove();
+    }
+
+    // Nach dem Speichern: Haken weg, Leiste zeigt kurz, was passiert ist (dort schaut man gerade hin)
+    _wahlErledigt(keys, r) {
+      this._wahl.clear();
+      this._wahlWerte = { gruppe: "", kategorie: "" };
+      if (this._form && keys.includes(this._form.key)) this._form = null;
+      const bis = Date.now() + 6000;
+      this._wahlFertig = { text: String(r?.text || "Gespeichert.").trim(), bis };
+      clearTimeout(this._fertigTimer);
+      this._fertigTimer = setTimeout(() => {
+        if (this._wahlFertig?.bis === bis) this._a_wahlFertigWeg();
+      }, 6100);
+    }
+
+    async _a_wahlZuordnen(_w, _x, knopf) {
+      const liste = this._wahlPosten();
+      if (!liste.length) return null;
+      const w = this._wahlWerte;
+      if (!this._gruppe(w.gruppe)) return this._sp.speichern(knopf, async () => "Bitte eine Gruppe wählen.");
+      const o = this._wahlOptionen(liste, w);
+      const regel = o.vertrag && w.regel_vertrag ? "vertrag" : o.name && w.regel_name ? "name" : "";
+      const keys = liste.map((p) => p.key);
+      const daten = { keys, gruppe: w.gruppe, kategorie: w.kategorie || "", ...(regel ? { regel } : {}),
+        ...(o.kz && w.kennzeichen !== false ? { kennzeichen: true } : {}), ...(o.standard && w.standard ? { standard: true } : {}) };
+      return this._speichern(knopf, "zuordnen", daten, (r) => this._wahlErledigt(keys, r));
+    }
+
+    async _a_wahlAus(_w, _x, knopf) {
+      const keys = this._wahlPosten().filter((p) => p.status !== "aus").map((p) => p.key);
+      if (!keys.length) return null;
+      return this._speichern(knopf, "zuordnen", { keys, aus: true }, (r) => this._wahlErledigt(keys, r));
+    }
+
+    // art „aus“: von dir Ausgeschlossene wieder mitzählen; „zu“: von dir Zugeordnete wieder automatisch
+    async _a_wahlZurueck(art, _x, knopf) {
+      const keys = this._wahlPosten().filter((p) => p.von === "hand" && (art === "aus" ? p.status === "aus" : p.status === "zugeordnet")).map((p) => p.key);
+      if (!keys.length) return null;
+      return this._speichern(knopf, "zuordnen", { keys, zurueck: true }, (r) => this._wahlErledigt(keys, r));
     }
 
     async _a_eintragSpeichern(_w, _x, knopf) {

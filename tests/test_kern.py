@@ -165,6 +165,55 @@ def test_kennzeichen_und_standard_ueber_die_dienste(hass: Any) -> None:
     _lauf(ablauf())
 
 
+def test_mehrere_auf_einmal(hass: Any) -> None:
+    """Ab 1.5.0: mehrere markierte Posten auf einmal (Karte: Haken, „Alle markieren“) – Meldungen mit Anzahl,
+    „auch künftig“ nur bei gleichem Empfänger, von Claude Zugeordnetes wechselt trotz Regel dorthin, wo gewählt."""
+    async def ablauf() -> None:
+        entry = await _einrichten(hass)
+        kern = entry.runtime_data
+        await _dienst(hass, "aktualisieren")
+
+        def posten(d: dict[str, Any], key: str) -> dict[str, Any]:
+            return next(p for p in d["posten"] if p["key"] == key)
+
+        # verschiedene Empfänger: zuordnen ja, „auch künftig“ nein (und dann ändert sich nichts)
+        r = await _dienst(hass, "zuordnen", {"keys": ["konto:b7", "konto:b10"], "gruppe": "Benziner", "regel": "name"})
+        assert not r["ok"] and "denselben Empfänger" in r["fehler"], r
+        assert kern.sp["regeln"] == [] and "konto:b7" not in kern.sp["zuordnungen"]
+        r = await _dienst(hass, "zuordnen", {"keys": ["konto:b7", "konto:b10", "konto:b7"], "gruppe": "Benziner"})
+        assert r["ok"] and r["text"] == "2 Posten zu „Benziner“ zugeordnet.", r
+        d = await _dienst(hass, "daten")
+        assert all(posten(d, k)["gruppe"] == "g_benziner" and posten(d, k)["von"] == "hand"
+                   for k in ("konto:b7", "konto:b10"))
+        assert posten(d, "konto:b1")["vertrag"] == "v_leasing"  # für „auch künftig“ in der Karte
+        # gleicher Empfänger: eine Regel für beide – die Posten folgen der Regel
+        r = await _dienst(hass, "zuordnen", {"keys": ["konto:b1", "konto:b2"], "gruppe": "Stromer",
+                                             "kategorie": "leasing", "regel": "name"})
+        assert r["ok"] and "2 markierten" in r["text"], r
+        assert [x["wert"] for x in kern.sp["regeln"]] == ["Muster Leasing GmbH"]
+        d = await _dienst(hass, "daten")
+        for k in ("konto:b1", "konto:b2"):
+            assert (posten(d, k)["gruppe"], posten(d, k)["kategorie"], posten(d, k)["von"]) == \
+                ("g_stromer", "leasing", "regel")
+        # von Claude zugeordnet (Beleg d1 → Benziner): Claude kommt vor den Regeln, die Wahl gilt deshalb von Hand
+        assert (posten(d, "dok:d1")["gruppe"], posten(d, "dok:d1")["von"]) == ("g_benziner", "claude")
+        r = await _dienst(hass, "zuordnen", {"key": "dok:d1", "gruppe": "Stromer", "regel": "name"})
+        assert r["ok"] and r["text"] == "Regel angelegt – gilt auch für künftige Posten.", r
+        d = await _dienst(hass, "daten")
+        assert (posten(d, "dok:d1")["gruppe"], posten(d, "dok:d1")["von"]) == ("g_stromer", "hand")
+        # ausschließen und zurück – mit Anzahl
+        r = await _dienst(hass, "zuordnen", {"keys": ["konto:b7", "konto:b10"], "aus": True})
+        assert r["ok"] and r["text"].startswith("2 Posten ausgeschlossen"), r
+        d = await _dienst(hass, "daten")
+        assert posten(d, "konto:b7")["status"] == "aus" and posten(d, "konto:b10")["status"] == "aus"
+        r = await _dienst(hass, "zuordnen", {"keys": ["konto:b7", "konto:b10"], "zurueck": True})
+        assert r["ok"] and "von 2 Posten" in r["text"], r
+        assert "konto:b7" not in kern.sp["zuordnungen"]
+        kern.async_stop()
+
+    _lauf(ablauf())
+
+
 def test_ort_der_karte_lieber_ohne_einschraenkung(hass: Any) -> None:
     """Sprünge aus anderen Karten gehen zur vollen Karte – nicht zur Karte „nur Fahrzeuge“ im Auto-Dashboard."""
     class Dash:

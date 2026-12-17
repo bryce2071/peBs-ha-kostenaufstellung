@@ -31,7 +31,7 @@
         },
         "keys": {
           "name": "Items",
-          "description": "List of keys"
+          "description": "List of keys (up to 500) – all get the same assignment"
         },
         "gruppe": {
           "name": "Group",
@@ -51,7 +51,7 @@
         },
         "regel": {
           "name": "As rule",
-          "description": "vertrag, name or text: then applies to all matching items"
+          "description": "vertrag, name or text: then applies to all matching items – with several items only if they all share the contract or payee"
         },
         "text": {
           "name": "Rule text",

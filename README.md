@@ -68,6 +68,10 @@ Reihenfolge – das Erste, was passt, gilt:
 9. der **Standard der Kategorie** (ab 1.1.0, Zahnrad › „Wenn die Gruppe nicht erkennbar ist“): z. B. Parken & Maut →
    ein Auto. Nicht für Verträge (Leasing, Versicherung, Kfz-Steuer), Tanken/Laden und Anwaltskosten.
 
+„Auch künftig“ legt eine **Regel** an; die Posten, aus denen sie entsteht, folgen dann der Regel (Regel löschen nimmt sie
+zurück). Ab 1.5.0 gilt die Wahl bei Posten, die Claude oder das Fahrtenbuch zugeordnet hat, für diese Posten von Hand –
+diese Schritte kommen vor den Regeln, sonst blieben sie in der alten Gruppe.
+
 Die **Kategorie** kommt aus der Kategorie im Konto; bei Sammel-Kategorien („Mobilität/Auto“, „Sonstige Mobilität“,
 „Steuern“) zuerst aus dem Text (Parkhaus, Maut, Automobilclub, Bußgeld, Waschanlage, Reifen …), sonst „Sonstiges“.
 
@@ -113,6 +117,12 @@ ansicht: gruppen           # optional: gruppen oder kategorien
   („KFZ Finanzierung, Leasing“) bleiben ganz; noch Getipptes wird beim Speichern nur übernommen, wenn es genau eine
   Kategorie nennt – sonst sagt der Knopf, dass erst ein Vorschlag gewählt werden muss.
 - Formular „Zuordnen“: auf Wunsch Regel (Vertrag, Empfänger), **Kennzeichen merken**, **Standard der Kategorie**
+- **Mehrere auf einmal** (ab 1.5.0): Haken vor jedem Posten (außer eigenen Einträgen), **Alle markieren** über jeder
+  Liste (alle, die gerade zu sehen sind), in **Ohne Gruppe** und **Zählt nicht mit** eine eigene Suche (Empfänger,
+  Verwendungszweck, Kategorie auch aus dem Vorschlag, Betrag, Datum). Solange etwas markiert ist, läuft unten eine Leiste
+  mit: Anzahl, Summe, Gruppe und Kategorie („je Posten automatisch“), **Posten zuordnen**, **Zählt nicht mit**,
+  **Wieder mitzählen**, **Automatisch** – und wenn es für alle passt „auch künftig“ (gleicher Empfänger bzw. Vertrag),
+  Kennzeichen merken und Standard der Kategorie
 - Sprung aus anderen Karten: `window.pebsKosten.oeffnen(hass, { dokument | key | gruppe })` bzw.
   `?pebs_kosten=<Posten>` / `?pebs_kosten_gruppe=<Gruppe>`
 
@@ -122,7 +132,7 @@ ansicht: gruppen           # optional: gruppen oder kategorien
 |---|---|
 | `daten` | alles für die Karte (nur Antwort; ab 1.3.0 mit `haushalt`, `konten` und je Person `konten_aktiv`; ab 1.4.0 mit `kategorien_im_konto` – alle Kategorien aus peBs Kontoauszüge für die Vorschläge) |
 | `aktualisieren` | Quellen jetzt neu lesen |
-| `zuordnen` | `key`/`keys`, `gruppe`, `kategorie` – oder `aus`, `zurueck`; mit `regel` (vertrag, name, text) für alle passenden; `kennzeichen` (merken), `standard` (Standard der Kategorie) |
+| `zuordnen` | `key`/`keys` (bis 500), `gruppe`, `kategorie` – oder `aus`, `zurueck`; mit `regel` (vertrag, name, text) für alle passenden – ab 1.5.0 auch für mehrere `keys`, wenn sie denselben Vertrag bzw. Empfänger haben; `kennzeichen` (merken), `standard` (Standard der Kategorie) |
 | `eintrag` | eigener Eintrag: `datum`, `gruppe`, `kategorie`, `was`, `betrag` (leer = Chronik), `km`, `notiz`, `jahr`; `id` + `loeschen` |
 | `gruppe` | Gruppe anlegen/ändern (`name`, `art`, `icon`, `fahrtenbuch` e/v, `stichwoerter`, `konto` – Liste der Kategorien aus peBs Kontoauszüge, als Text trennt ein Komma nur vor dem nächsten „Haupt/…“, `notiz`, `aus`, `nach`; bei `art: person` auch `person`, `konten_auto`, `konten`, `konto_kategorien`) oder `loeschen` |
 | `regel` | Regel löschen (`id`, `loeschen`) |

@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_kostenaufstellung"
 NAME = "peBs Kostenaufstellung"
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kostenaufstellung"
 
 SPEICHER_VERSION = 1

@@ -46,6 +46,13 @@
   Namen aus `pebs_kontoauszuege.daten` (`Kern.konto_namen`, gelesen mit den Buchungen). Karte: Chips + Suchfeld mit
   Vorschlägen (`_kontoFeldHtml`, `_kontoTreffer`, `_kontoNeuZeigen` zeichnet nur Chips und Vorschläge neu, damit Fokus
   und Tastatur bleiben; `mousedown` auf Vorschlag/✕ verhindert das Verlassen des Felds).
+- Ab 1.5.0 mehrere auf einmal: Karte – Haken je Posten (`_wahl`, nicht für `quelle: hand`), „Alle markieren“ je Liste
+  (`_listeHtml`/`_listen`, alle gerade gezeigten), Suche in „Ohne Gruppe“/„Zählt nicht mit“ (`_listenSuche`,
+  `_passtListe`; Suchtext `_suchText` auch für die Suche oben), Leiste unten (`_wahlLeisteHtml`, sticky – deshalb
+  `ha-card { overflow:clip }`, nicht hidden), Kästchen nur, wenn sie für alle passen (`_wahlOptionen`). Integration:
+  `zuordnen` mit `regel` auch für mehrere `keys` (`logik.regel_zuordnen`: alle mit demselben Vertrag bzw. Namen, sonst
+  Fehler; von Claude/Fahrtenbuch Zugeordnetes – `VOR_REGELN` – bekommt die Wahl von Hand), Meldungen mit Anzahl;
+  `daten` liefert `vertrag` mit. Test: `test_kern.test_mehrere_auf_einmal`.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

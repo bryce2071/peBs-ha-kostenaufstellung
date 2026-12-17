@@ -247,7 +247,7 @@ class Kern:
                   "grund", "notiz", "dok", "paperless_id", "buchungen", "bezahlt", "km", "kat_konto", "vertrag_name",
                   "zeitraum", "jahr", "aufgaben", "betrag_info", "status_zahlung", "name", "monat_fest", "vorschlag",
                   "kennzeichen", "zweck", "gegenpartei", "umsatzart", "konto_notiz", "bestellung", "google", "belege",
-                  "konto", "person", "person_von")
+                  "konto", "person", "person_von", "vertrag")
         haushalt = self.q.get("haushalt") or self.haushalt()
         kontonamen = self._kontonamen()
         return {
@@ -313,21 +313,11 @@ class Kern:
         if name == "zuordnen":
             keys = [str(k) for k in (d.get("keys") or ([d["key"]] if d.get("key") else []))][:500]
             regel = str(d.get("regel") or "")
-            if regel in logik.REGEL_ARTEN and len(keys) == 1:
-                p = next((x for x in self.posten if x["key"] == keys[0]), None)
-                if p is None:
-                    return {"ok": False, "fehler": "Diesen Posten gibt es nicht."}
-                wert = p.get("vertrag") if regel == "vertrag" else p.get("name") if regel == "name" else \
-                    logik.txt(d.get("text"), 120)
-                gid = logik.gruppe_finden(d.get("gruppe"), self.sp["gruppen"])
-                kid = logik.kategorie_finden(d.get("kategorie"), logik._art(self.sp["gruppen"], gid)) \
-                    if d.get("kategorie") else None
-                erg = logik.regel_anlegen(self.sp, regel, wert or "", name=p.get("vertrag_name") or p.get("name") or "",
-                                          gruppe=gid or "", kategorie=kid or "", aus=bool(d.get("aus")), zeit=zeit)
-                if erg.get("ok"):
-                    for k in keys:
-                        self.sp["zuordnungen"].pop(k, None)
-                    erg["text"] = "Regel angelegt – gilt auch für künftige Posten."
+            if regel in logik.REGEL_ARTEN and keys:
+                # „auch künftig“ – ab 1.5.0 auch für mehrere markierte Posten mit demselben Vertrag bzw. Empfänger
+                erg = logik.regel_zuordnen(self.sp, self.posten, keys, regel, gruppe=d.get("gruppe"),
+                                           kategorie=d.get("kategorie"), aus=bool(d.get("aus")),
+                                           text=str(d.get("text") or ""), zeit=zeit)
             else:
                 erg = logik.zuordnung_setzen(self.sp, keys, gruppe=d.get("gruppe"), kategorie=d.get("kategorie"),
                                              aus=bool(d.get("aus")), zurueck=bool(d.get("zurueck")), zeit=zeit)

@@ -31,7 +31,7 @@
         },
         "keys": {
           "name": "Posten (mehrere)",
-          "description": "Liste von Schlüsseln"
+          "description": "Liste von Schlüsseln (bis 500) – alle bekommen dieselbe Zuordnung"
         },
         "gruppe": {
           "name": "Gruppe",
@@ -51,7 +51,7 @@
         },
         "regel": {
           "name": "Als Regel",
-          "description": "vertrag, name oder text: gilt dann für alle passenden Posten"
+          "description": "vertrag, name oder text: gilt dann für alle passenden Posten – bei mehreren Posten nur, wenn alle denselben Vertrag bzw. Empfänger haben"
         },
         "text": {
           "name": "Text der Regel",

@@ -1157,17 +1157,20 @@ def _zuordnen_einer(p: dict[str, Any], sp: dict[str, Any], gruppen: list[dict[st
 def zuordnung_setzen(sp: dict[str, Any], keys: list[str], *, gruppe: str | None = None, kategorie: str | None = None,
                      aus: bool = False, zurueck: bool = False, zeit: str = "") -> dict[str, Any]:
     """Zuordnung von Hand für einen oder mehrere Posten (Schlüssel quelle:id)."""
-    keys = [k for k in keys if _KEY.match(str(k))]
+    keys = list(dict.fromkeys(k for k in keys if _KEY.match(str(k))))
     if not keys:
         return {"ok": False, "fehler": "Kein gültiger Posten."}
+    n = len(keys)
     if zurueck:
         for k in keys:
             sp["zuordnungen"].pop(k, None)
-        return {"ok": True, "text": "Zuordnung zurückgesetzt – es gilt wieder die automatische."}
+        return {"ok": True, "text": "Zuordnung zurückgesetzt – es gilt wieder die automatische." if n == 1 else
+                f"Zuordnung von {n} Posten zurückgesetzt – es gilt wieder die automatische."}
     if aus:
         for k in keys:
             sp["zuordnungen"][k] = {"aus": True, "zeit": zeit}
-        return {"ok": True, "text": "Ausgeschlossen – zählt nicht mehr mit."}
+        return {"ok": True, "text": "Ausgeschlossen – zählt nicht mehr mit." if n == 1 else
+                f"{n} Posten ausgeschlossen – sie zählen nicht mehr mit."}
     gid = gruppe_finden(gruppe, sp["gruppen"])
     if not gid:
         return {"ok": False, "fehler": "Bitte eine Gruppe wählen."}
@@ -1179,7 +1182,54 @@ def zuordnung_setzen(sp: dict[str, Any], keys: list[str], *, gruppe: str | None 
         sp["zuordnungen"][k] = {"gruppe": gid, **({"kategorie": kid} if kid else {}), "zeit": zeit}
     g = _gruppe(sp["gruppen"], gid)
     return {"ok": True, "gruppe": gid, "kategorie": kid,
-            "text": f"Zu „{g['name']}“{' · ' + kategorie_name(kid) if kid else ''} zugeordnet."}
+            "text": f"{'Zu' if n == 1 else f'{n} Posten zu'} „{g['name']}“"
+                    f"{' · ' + kategorie_name(kid) if kid else ''} zugeordnet."}
+
+
+# Schritte, die vor den Regeln kommen: Was sie zuordnen, ändert eine neue Regel nicht
+VOR_REGELN = ("claude", "fahrtenbuch")
+
+
+def regel_zuordnen(sp: dict[str, Any], posten: list[dict[str, Any]], keys: list[str], art: str, *,
+                   gruppe: str | None = None, kategorie: str | None = None, aus: bool = False, text: str = "",
+                   zeit: str = "") -> dict[str, Any]:
+    """„Auch künftig“: eine Regel aus einem oder mehreren Posten (ab 1.5.0 auch mehrere markierte) mit demselben
+    Vertrag bzw. Namen (oder dem Text). Die Posten folgen danach der Regel – ihre Zuordnung von Hand fällt weg, so nimmt
+    das Löschen der Regel sie wieder zurück. Ausnahme: Was Claude oder das Fahrtenbuch zuordnet, kommt vor den Regeln;
+    dort gilt die Wahl deshalb von Hand, sonst bliebe der Posten, wo er war."""
+    if art not in REGEL_ARTEN:
+        return {"ok": False, "fehler": "Unbekannte Art der Regel."}
+    gesucht = set(keys)
+    liste = [p for p in posten if p.get("key") in gesucht]
+    if not liste:
+        return {"ok": False, "fehler": "Diesen Posten gibt es nicht."}
+    if art == "text":
+        wert = txt(text, 120)
+    else:
+        werte = [str(p.get(art) or "") for p in liste]
+        wert = werte[0]
+        if wert and any(norm(w) != norm(wert) for w in werte):
+            return {"ok": False, "fehler": "„Auch künftig“ geht nur, wenn alle markierten Posten denselben "
+                                          f"{'Vertrag' if art == 'vertrag' else 'Empfänger'} haben."}
+    gid = gruppe_finden(gruppe, sp["gruppen"])
+    kid = kategorie_finden(kategorie, _art(sp["gruppen"], gid)) if kategorie and gid else None
+    erste = liste[0]
+    erg = regel_anlegen(sp, art, wert, name=erste.get("vertrag_name") or erste.get("name") or "", gruppe=gid or "",
+                        kategorie=kid or "", aus=aus, zeit=zeit)
+    if not erg.get("ok"):
+        return erg
+    von_hand = []
+    for p in liste:
+        if p.get("von") in VOR_REGELN and p.get("status") == "zugeordnet":
+            von_hand.append(p["key"])
+        else:
+            sp["zuordnungen"].pop(p["key"], None)
+    if von_hand:
+        zuordnung_setzen(sp, von_hand, gruppe=gid, kategorie=kid, aus=aus, zeit=zeit)
+    n = len(liste)
+    erg["text"] = "Regel angelegt – gilt auch für künftige Posten." if n == 1 else \
+        f"Regel angelegt – gilt für die {n} markierten und für künftige Posten."
+    return erg
 
 
 def regel_anlegen(sp: dict[str, Any], art: str, wert: str, *, name: str = "", gruppe: str = "", kategorie: str = "",
