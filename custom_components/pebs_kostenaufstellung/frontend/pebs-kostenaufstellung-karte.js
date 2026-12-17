@@ -14,7 +14,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.3.0";
+  const VERSION = "1.4.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -87,6 +87,35 @@
   const kzKompakt = (s) => {
     const m = /^([a-z]{1,3})[ -]*([a-z]{1,2})[ -]*(\d{1,4})[eh]?$/.exec(norm(s).replace(/[^a-z0-9 -]+/g, " ").replace(/\s+/g, " ").trim());
     return m ? m[1] + m[2] + m[3] : "";
+  };
+  // Kategorie aus peBs Kontoauszüge zum Vergleichen und Suchen: „Mobilität/Parken“ = „mobilitaet parken“
+  const kNorm = (s) => norm(s).replace(/[^a-z0-9]+/g, " ").trim();
+  // „Haupt/Unter“ → ["Haupt", "Unter"] (Unterkategorien können selbst „/“ enthalten: „Bauen / Renovieren“)
+  const kTeile = (s) => {
+    const i = String(s).indexOf("/");
+    return i < 0 ? ["", String(s)] : [String(s).slice(0, i), String(s).slice(i + 1)];
+  };
+  // Gesuchte Wörter fett (ohne Groß/klein; Umlaute nur, wenn sie gleich geschrieben sind)
+  const hervorheben = (text, woerter) => {
+    const t = String(text);
+    const klein = t.toLowerCase();
+    const an = new Array(t.length).fill(false);
+    for (const w of woerter) {
+      if (!w) continue;
+      const anfang = klein.search(new RegExp(`(^|[^a-zäöüß0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+      const i = anfang >= 0 ? anfang + (/[^a-zäöüß0-9]/.test(klein[anfang] || "") ? 1 : 0) : klein.indexOf(w);
+      if (i >= 0 && klein.slice(i, i + w.length) === w) for (let j = i; j < i + w.length; j++) an[j] = true;
+    }
+    let aus = "";
+    let fett = false;
+    for (let j = 0; j < t.length; j++) {
+      if (an[j] !== fett) {
+        aus += an[j] ? "<b>" : "</b>";
+        fett = an[j];
+      }
+      aus += esc(t[j]);
+    }
+    return fett ? `${aus}</b>` : aus;
   };
 
   // ------------------------------------------------------------------ Diagramm: Säulen je Monat (gestapelt, SVG)
@@ -264,6 +293,28 @@
     .feld label { font-size:.74rem; color:var(--secondary-text-color); display:block; }
     .feld label > span { display:block; margin-bottom:2px; }
     .feld .breit { grid-column:1 / -1; }
+    /* Kategorien aus dem Konto: gewählte als Chips, beim Tippen Vorschläge darunter */
+    .kfeld { font-size:.74rem; color:var(--secondary-text-color); min-width:0; }
+    .kfeld > .ktitel { display:block; margin-bottom:2px; }
+    .kwahl { display:flex; flex-wrap:wrap; gap:5px; margin:1px 0 6px; }
+    .kwahl:empty { display:none; }
+    .kchip { display:inline-flex; align-items:center; gap:2px; max-width:100%; min-width:0; font-size:.84rem; color:var(--primary-text-color); background:rgba(var(--rgb-primary-color, 3, 169, 244), .12); border:1px solid rgba(var(--rgb-primary-color, 3, 169, 244), .35); border-radius:15px; padding:1px 1px 1px 10px; }
+    .kchip > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .kchip .kh, .kvz .kh { color:var(--secondary-text-color); }
+    .kchip-x { border:0; background:transparent; color:var(--secondary-text-color); width:28px; height:28px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; padding:0; flex:none; }
+    .kchip-x:hover { background:rgba(127,127,127,.16); color:var(--primary-text-color); }
+    .kchip-x ha-icon { --mdc-icon-size:16px; }
+    .kvor { display:flex; flex-direction:column; margin-top:4px; border:1px solid var(--divider-color); border-radius:10px; overflow:hidden; background:var(--card-background-color); box-shadow:0 2px 8px rgba(0,0,0,.10); }
+    .kvor:empty { display:none; }
+    .kvz { font:inherit; font-size:.9rem; text-align:left; border:0; border-bottom:1px solid var(--divider-color); background:transparent; color:var(--primary-text-color); padding:10px 11px; min-height:42px; cursor:pointer; display:flex; align-items:center; gap:4px 8px; flex-wrap:wrap; }
+    .kvz:last-child { border-bottom:0; }
+    .kvz.an { background:rgba(var(--rgb-primary-color, 3, 169, 244), .12); }
+    @media (hover: hover) { .kvz:hover { background:rgba(var(--rgb-primary-color, 3, 169, 244), .12); } }
+    .kvz ha-icon { --mdc-icon-size:18px; color:var(--primary-color); flex:none; }
+    .kvz .kn { flex:1; min-width:0; overflow-wrap:anywhere; }
+    .kvz .kn b { font-weight:700; color:var(--primary-color); }
+    .kvhinweis { font-size:.8rem; color:var(--secondary-text-color); padding:8px 11px; }
+    .kvhinweis + .kvhinweis { padding-top:0; }
     label.haken { display:flex; gap:6px; align-items:center; font-size:.84rem; margin:6px 0; cursor:pointer; }
     label.haken ha-icon { --mdc-icon-size:16px; color:var(--secondary-text-color); }
     .wahl-liste { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap:0 10px; margin:2px 0 4px; }
@@ -2125,6 +2176,11 @@
       this.shadowRoot.addEventListener("click", (e) => this._klick(e));
       this.shadowRoot.addEventListener("change", (e) => this._aenderung(e));
       this.shadowRoot.addEventListener("input", (e) => this._eingabe(e));
+      // Vorschlag oder ✕ am Chip antippen: Fokus bleibt im Suchfeld, die Tastatur bleibt offen
+      this.shadowRoot.addEventListener("mousedown", (e) => {
+        if (e.target.closest?.(".kvz, .kchip-x")) e.preventDefault();
+      });
+      this.shadowRoot.addEventListener("keydown", (e) => this._kontoTaste(e));
       this.shadowRoot.addEventListener("pointermove", (e) => this._tipZeigen(e));
       this.shadowRoot.addEventListener("pointerleave", () => this._tipWeg(), true);
     }
@@ -2353,6 +2409,10 @@
         this._suche = el.value;
         clearTimeout(this._sucheTimer);
         this._sucheTimer = setTimeout(() => this._darstellen(), 250);
+      } else if (el.dataset.ksuche !== undefined && this._form) {
+        this._form.werte.konto_suche = el.value;
+        this._kontoAktiv = -1;
+        this._kontoNeuZeigen(false);
       } else if (el.dataset.f && this._form && el.type !== "checkbox") {
         this._form.werte[el.dataset.f] = el.value;
       }
@@ -2978,7 +3038,7 @@
           <label><span>Symbol (mdi:…)</span><input type="text" data-f="icon" value="${esc(w.icon || "")}" placeholder="mdi:car"></label>
           ${w.art === "fahrzeug" && fb.da ? `<label><span>Fahrzeug im Fahrtenbuch</span><select data-f="fahrtenbuch"><option value="">keins</option><option value="v" ${w.fahrtenbuch === "v" ? "selected" : ""}>${esc(fbNamen.v || "Verbrenner")} (Tankungen)</option><option value="e" ${w.fahrtenbuch === "e" ? "selected" : ""}>${esc(fbNamen.e || "E-Auto")} (Laden)</option></select></label>` : ""}
           <label class="breit"><span>Stichwörter (Komma) – z. B. Kennzeichen, Vertragsnummer; Posten mit diesem Text gehören hierher</span><input type="text" data-f="stichwoerter" value="${esc(w.stichwoerter || "")}"></label>
-          <label class="breit"><span>Kategorien aus dem Konto, die immer hierher gehören (Komma, wie in peBs Kontoauszüge)</span><input type="text" data-f="konto" value="${esc(w.konto || "")}" placeholder="${w.art === "person" ? "meist leer – von allen Konten, auch gemeinsamen" : "z. B. Mobilitaet/KFZ Finanzierung, Leasing"}"></label>
+          ${this._kontoFeldHtml(w)}
           <label class="breit"><span>Notiz (Claude sieht sie bei der Zuordnung)</span><input type="text" data-f="notiz" maxlength="300" value="${esc(w.notiz || "")}"></label>
         </div>
         ${w.art === "person" ? this._personFormHtml(w) : ""}
@@ -3038,6 +3098,142 @@
       return `<div class="person-info"><ha-icon icon="mdi:account-outline"></ha-icon><div>Belege „für ${esc(g.person || g.name)}“ aus dem peBs Assistent${konten.length ? ` und vom Konto ${esc(konten.join(", "))}` : ""}.${konten.length && zaehlt.length < kats.length ? ` Von den Konten zählen nur: ${esc(zaehlt.map((k) => k.name).join(", ") || "nichts")}.` : ""}</div></div>`;
     }
 
+    // ------------------------------------------------------------------ Kategorien aus dem Konto: tippen, Vorschlag antippen
+    // Gewählte Kategorien stehen als Chips über dem Suchfeld (werte.konto, Liste – Namen können Kommas enthalten);
+    // beim Tippen schlägt die Karte passende Kategorien aus peBs Kontoauszüge vor (daten.kategorien_im_konto).
+    _kontoAlle() {
+      const gesehen = new Set();
+      return (this._d?.kategorien_im_konto || []).filter((k) => {
+        const n = kNorm(k);
+        if (!n || gesehen.has(n)) return false;
+        gesehen.add(n);
+        return true;
+      });
+    }
+
+    _kontoFeldHtml(w) {
+      const da = this._kontoAlle().length > 0;
+      const platz = (w.art === "person" ? "meist leer – gilt für alle Konten, auch gemeinsame. " : "")
+        + (da ? "Tippen zum Suchen, z. B. Park, Leasing, Versicherung" : "Name wie in peBs Kontoauszüge, z. B. Mobilitaet/Parken – mit ↵ übernehmen");
+      return `<div class="breit kfeld"><span class="ktitel">Kategorien aus dem Konto, die immer hierher gehören</span>
+          <div class="kwahl" data-kwahl>${this._kontoChipsHtml(w.konto)}</div>
+          <input type="text" data-f="konto_suche" data-ksuche autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(w.konto_suche || "")}" placeholder="${esc(platz)}" aria-label="Kategorie aus dem Konto suchen">
+          <div class="kvor" data-kvor>${this._kontoVorschlaegeHtml()}</div></div>`;
+    }
+
+    _kontoChipsHtml(liste) {
+      return (Array.isArray(liste) ? liste : []).map((k, i) => {
+        const [h, u] = kTeile(k);
+        return `<span class="kchip" title="${esc(k)}"><span>${h ? `<span class="kh">${esc(h)} › </span>` : ""}${esc(u)}</span><button type="button" class="kchip-x" data-aktion="kontoWeg|${i}" title="entfernen" aria-label="${esc(k)} entfernen"><ha-icon icon="mdi:close"></ha-icon></button></span>`;
+      }).join("");
+    }
+
+    // Passende Kategorien: alle getippten Wörter kommen vor; zuerst, wo die Unterkategorie damit anfängt, dann ein Wort
+    _kontoTreffer() {
+      const w = this._form?.werte || {};
+      const woerter = kNorm(w.konto_suche).split(" ").filter(Boolean);
+      if (!woerter.length) return { woerter, liste: [], mehr: 0 };
+      const gewaehlt = new Set((w.konto || []).map(kNorm));
+      const erstes = woerter[0];
+      const bewertet = [];
+      for (const name of this._kontoAlle()) {
+        const n = kNorm(name);
+        if (gewaehlt.has(n) || !woerter.every((x) => n.includes(x))) continue;
+        const unter = kNorm(kTeile(name)[1]);
+        const rang = unter.startsWith(erstes) ? 0 : ` ${n}`.includes(` ${erstes}`) ? 1 : 2;
+        bewertet.push({ name, rang });
+      }
+      bewertet.sort((a, b) => a.rang - b.rang || a.name.localeCompare(b.name, "de"));
+      return { woerter, liste: bewertet.slice(0, 8).map((x) => x.name), mehr: Math.max(0, bewertet.length - 8) };
+    }
+
+    _kontoVorschlaegeHtml() {
+      const w = this._form?.werte || {};
+      const text = String(w.konto_suche || "").trim();
+      if (!text) return "";
+      if (!this._kontoAlle().length) return `<div class="kvhinweis">peBs Kontoauszüge liefert gerade keine Kategorien – den Namen genau wie dort eintragen und mit ↵ übernehmen.</div>`;
+      const t = this._kontoTreffer();
+      if (!t.liste.length) {
+        const schon = (w.konto || []).some((k) => kNorm(k) === kNorm(text));
+        return `<div class="kvhinweis">${schon ? "Diese Kategorie ist schon gewählt." : `Keine Kategorie mit „${esc(text)}“ in peBs Kontoauszüge.`}</div>`;
+      }
+      // Kategorien, die schon eine andere Gruppe hat (dann wäre die Zuordnung nicht eindeutig)
+      const bei = {};
+      for (const g of this._alleGruppen()) {
+        if (g.aus || g.id === this._form?.key) continue;
+        for (const k of g.konto || []) (bei[kNorm(k)] = bei[kNorm(k)] || []).push(g.name);
+      }
+      const aktiv = this._kontoAktiv ?? -1;
+      return t.liste.map((name, i) => {
+        const [h, u] = kTeile(name);
+        const andere = bei[kNorm(name)];
+        return `<button type="button" class="kvz${i === aktiv ? " an" : ""}" data-aktion="kontoNimm|${encodeURIComponent(name)}" title="${esc(name)} übernehmen"><ha-icon icon="mdi:plus-circle-outline"></ha-icon><span class="kn">${h ? `<span class="kh">${hervorheben(h, t.woerter)} › </span>` : ""}${hervorheben(u, t.woerter)}</span>${andere ? `<span class="marke orange">schon bei ${esc(andere.join(", "))}</span>` : ""}</button>`;
+      }).join("") + (t.mehr ? `<div class="kvhinweis">… und ${zahlF(t.mehr)} weitere – genauer tippen</div>` : "");
+    }
+
+    // Nur Chips und Vorschläge neu zeichnen – das Suchfeld bleibt, wie es ist (Fokus, Tastatur, Schreibmarke)
+    _kontoNeuZeigen(chips = true) {
+      const r = this.shadowRoot;
+      if (chips) {
+        const c = r.querySelector("[data-kwahl]");
+        if (c) c.innerHTML = this._kontoChipsHtml(this._form?.werte?.konto);
+      }
+      const v = r.querySelector("[data-kvor]");
+      if (v) v.innerHTML = this._kontoVorschlaegeHtml();
+    }
+
+    // Kategorie übernehmen (true, wenn sie neu dazukam) und das Suchfeld leeren – ohne Namen nur leeren
+    _kontoNehmen(name) {
+      const w = this._form?.werte;
+      if (!w) return false;
+      const n = String(name || "").trim();
+      w.konto = Array.isArray(w.konto) ? [...w.konto] : [];
+      const neu = !!n && !w.konto.some((k) => kNorm(k) === kNorm(n));
+      if (neu) w.konto.push(n);
+      w.konto_suche = "";
+      this._kontoAktiv = -1;
+      const feld = this.shadowRoot.querySelector("[data-ksuche]");
+      if (feld) feld.value = "";
+      this._kontoNeuZeigen();
+      return neu;
+    }
+
+    _a_kontoNimm(name) {
+      let n = "";
+      try {
+        n = decodeURIComponent(name || "");
+      } catch (_e) {
+        return;
+      }
+      this._kontoNehmen(n);
+    }
+
+    _a_kontoWeg(i) {
+      const w = this._form?.werte;
+      if (!w || !Array.isArray(w.konto)) return;
+      w.konto = w.konto.filter((_k, j) => j !== Number(i));
+      this._kontoNeuZeigen();
+    }
+
+    // Tastatur im Suchfeld: ↓/↑ wählt einen Vorschlag, ↵ übernimmt ihn (ohne Auswahl den ersten)
+    _kontoTaste(e) {
+      const el = e.target;
+      if (!el?.dataset || el.dataset.ksuche === undefined || !this._form || e.isComposing) return;
+      const t = this._kontoTreffer();
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        if (!t.liste.length) return;
+        e.preventDefault();
+        const a = this._kontoAktiv ?? -1;
+        this._kontoAktiv = e.key === "ArrowDown" ? Math.min(t.liste.length - 1, a + 1) : Math.max(-1, a - 1);
+        this._kontoNeuZeigen(false);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const text = String(this._form.werte.konto_suche || "").trim();
+        if (t.liste.length) this._kontoNehmen(t.liste[Math.max(0, this._kontoAktiv ?? -1)] || t.liste[0]);
+        else if (text && !this._kontoAlle().length) this._kontoNehmen(text); // ohne Liste: so übernehmen, wie getippt
+      }
+    }
+
     // ------------------------------------------------------------------ Einstellungen (Zahnrad)
     _einstHtml() {
       const d = this._d;
@@ -3070,6 +3266,7 @@
         ${this._hilfe("einst", "So funktioniert's", [
           "<b>Zählen ab</b>: Ältere Buchungen und Belege bleiben draußen (Standard: 1. Januar des Vorjahrs).",
           "<b>Gruppen</b>: Fahrzeuge, Haus oder alles andere, wofür du Kosten sammeln willst (z. B. ein Rechtsstreit). Fahrzeuge aus dem Fahrtenbuch bekommen Tankungen bzw. Ladekosten von selbst. <b>Stichwörter</b> (Kennzeichen, Vertragsnummer) ordnen Buchungen und Belege mit diesem Text der Gruppe zu – ein Kennzeichen in jeder Schreibweise („AB-CD 123“ = „AB CD 1 23“). Ausgeblendete Gruppen behalten ihre Zuordnungen.",
+          "<b>Kategorien aus dem Konto</b> (neu in 1.4): Im Feld einer Gruppe einen Teil des Namens tippen, z. B. „Park“ – darunter erscheinen die passenden Kategorien aus peBs Kontoauszüge. Antippen übernimmt eine als Chip (✕ nimmt sie wieder heraus), ↵ die erste bzw. die mit ↓/↑ gewählte. Buchungen dieser Kategorien kommen zu der Gruppe, wenn weder du, Claude, eine Regel noch ein Stichwort etwas anderes sagen. „schon bei …“ heißt: Eine andere Gruppe hat die Kategorie auch – dann ist die Zuordnung nicht eindeutig. Namen mit Komma (z. B. „KFZ Finanzierung, Leasing“) gehen jetzt auch.",
           "<b>Wenn die Gruppe nicht erkennbar ist</b> (neu in 1.1): je Kategorie ein Standard, z. B. Parken & Maut → ein Auto. Gilt nur, wenn weder Claude noch Regel, Kennzeichen, Name oder Vertrag etwas sagen. Verträge (Leasing, Versicherung, Kfz-Steuer) haben keinen Standard – sie gehören zu genau einem Fahrzeug.",
           `<b>Personen</b> (neu in 1.3): je Person im Haushalt eine Gruppe – angelegt aus den Personen in Home Assistant, weitere über die Knöpfe mit dem Namen neben „+ Gruppe“. Dorthin kommen die Belege, die der peBs Assistent dieser Person zuordnet (dort im Dokument unter „Für“ änderbar), und die Buchungen ihrer eigenen Konten (Kreditkarte, PayPal …) – beides nur mit Kategorien für Personen: ${esc(this._personKategorien().map((k) => k.name).join(", "))}. An eine Person adressierte Haushaltsrechnungen (Strom, Versicherung des Hauses …) zählen nicht bei ihr, Gemeinschaftskonten auch nicht. Welche Konten und welche Kategorien von dort zählen, stellst du bei der Gruppe ein (Stift); eine einzelne Buchung nimmst du mit „Zählt nicht mit“ heraus.`,
           "<b>Regeln</b> entstehen, wenn du „auch künftig“ ankreuzt oder im Assistenten einen Vertrag zuordnest; sie gelten für alle passenden Posten, auch rückwirkend. Löschen nimmt die Zuordnung zurück.",
@@ -3299,10 +3496,11 @@
       const g = gid ? this._gruppe(gid) : null;
       const pk = this._personKategorien().map((k) => k.id);
       this._form = { art: "gruppe", key: gid || "", ort: ort || (gid ? "gruppe" : "einst"), werte: g ? { name: g.name, art: g.art, icon: g.icon, fahrtenbuch: g.fahrtenbuch || "",
-        stichwoerter: (g.stichwoerter || []).join(", "), konto: (g.konto || []).join(", "), notiz: g.notiz || "", aus: !!g.aus,
+        stichwoerter: (g.stichwoerter || []).join(", "), konto: [...(g.konto || [])], konto_suche: "", notiz: g.notiz || "", aus: !!g.aus,
         person: g.person || g.name, konten_auto: g.konten_auto !== false, konten: [...(g.konten_auto === false ? g.konten || [] : g.konten_aktiv || [])],
         konto_kategorien: Array.isArray(g.konto_kategorien) ? [...g.konto_kategorien] : pk }
-        : { name: "", art: "fahrzeug", icon: "", fahrtenbuch: "", stichwoerter: "", konto: "", notiz: "", person: "", konten_auto: true, konten: [], konto_kategorien: pk } };
+        : { name: "", art: "fahrzeug", icon: "", fahrtenbuch: "", stichwoerter: "", konto: [], konto_suche: "", notiz: "", person: "", konten_auto: true, konten: [], konto_kategorien: pk } };
+      this._kontoAktiv = -1;
       if (!gid || ort === "einst") this._einst = true;
       this._darstellen();
     }
@@ -3387,8 +3585,21 @@
 
     async _a_gruppeSpeichern(_w, _x, knopf) {
       const w = this._form?.werte || {};
+      // Noch Getipptes im Kategorien-Feld: genau der Name einer Kategorie (ganz oder die Unterkategorie, nur eine) →
+      // übernehmen; schon gewählt → nur leeren; sonst erst einen Vorschlag antippen lassen (nichts raten)
+      const rest = String(w.konto_suche || "").trim();
+      if (rest) {
+        const alle = this._kontoAlle();
+        const r = kNorm(rest);
+        const passt = (k) => kNorm(k) === r || kNorm(kTeile(k)[1]) === r;
+        const gleich = alle.filter(passt);
+        if (!alle.length) this._kontoNehmen(rest); // ohne Liste aus peBs Kontoauszüge: so, wie getippt
+        else if ((w.konto || []).some(passt)) this._kontoNehmen("");
+        else if (gleich.length === 1) this._kontoNehmen(gleich[0]);
+        else return this._sp.speichern(knopf, async () => `„${rest}“ ist noch nicht übernommen – bitte einen Vorschlag antippen oder das Suchfeld leeren.`);
+      }
       const daten = { name: (w.name || "").trim(), art: w.art || "sonstiges", icon: (w.icon || "").trim(), fahrtenbuch: w.art === "fahrzeug" ? w.fahrtenbuch || "" : "",
-        stichwoerter: w.stichwoerter || "", konto: w.konto || "", notiz: w.notiz || "", aus: !!w.aus };
+        stichwoerter: w.stichwoerter || "", konto: Array.isArray(w.konto) ? [...w.konto] : String(w.konto || ""), notiz: w.notiz || "", aus: !!w.aus };
       if (w.art === "person") {
         // Person (ab 1.3.0): Name im Haushalt, Konten (automatisch oder gewählt), Kategorien aus den Konten (alle = null)
         const alle = this._personKategorien().map((k) => k.id);

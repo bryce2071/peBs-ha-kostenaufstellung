@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_kostenaufstellung"
 NAME = "peBs Kostenaufstellung"
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kostenaufstellung"
 
 SPEICHER_VERSION = 1
@@ -228,6 +228,7 @@ MAX_GRUPPEN = 30
 MAX_REGELN = 300
 MAX_EINTRAEGE = 3000
 MAX_STICHWOERTER = 20
+MAX_KONTO_KATEGORIEN = 20  # Kategorien aus peBs Kontoauszüge je Gruppe
 MAX_TEXT = 200
 ZU_ENTSCHEIDEN_MAX = 150  # so viele Einträge zeigt „Zu entscheiden“ höchstens (die neuesten zuerst)
 

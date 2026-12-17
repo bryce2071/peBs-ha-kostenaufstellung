@@ -41,6 +41,11 @@
   (`Kern.haushalt`), Konten aus `pebs_kontoauszuege.daten` (Teil `konten`, `quellen.konten_holen`); von den Konten
   der Personen liest `quellen.konto_holen` nur Buchungen mit Kategorie für Personen. Test: `tests/test_personen.py`
   (erfundener Haushalt Anna, Ben, Mia).
+- Ab 1.4.0: Kategorien aus dem Konto je Gruppe als Liste (`logik.konto_liste` – Namen können Kommas enthalten, im Text
+  trennt ein Komma nur vor dem nächsten „Haupt/…“, höchstens `MAX_KONTO_KATEGORIEN`); `daten.kategorien_im_konto` (nicht `konto_kategorien` – das ist bei Personen etwas anderes) = alle
+  Namen aus `pebs_kontoauszuege.daten` (`Kern.konto_namen`, gelesen mit den Buchungen). Karte: Chips + Suchfeld mit
+  Vorschlägen (`_kontoFeldHtml`, `_kontoTreffer`, `_kontoNeuZeigen` zeichnet nur Chips und Vorschläge neu, damit Fokus
+  und Tastatur bleiben; `mousedown` auf Vorschlag/✕ verhindert das Verlassen des Felds).
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

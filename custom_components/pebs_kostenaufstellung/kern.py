@@ -65,6 +65,7 @@ class Kern:
         self.store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
         self.sp: dict[str, Any] = {}
         self.q: dict[str, Any] = {"konto": [], "dokumente": [], "fahrtenbuch": {}, "konten": [], "haushalt": []}
+        self.konto_namen: list[str] = []  # alle Kategorien in peBs Kontoauszüge (Vorschläge in der Karte)
         self.stand: dict[str, Any] = {"zeit": None, "laeuft": False, "fehler": [], "quellen": {}}
         self.posten: list[dict[str, Any]] = []
         self.statistik: dict[str, Any] = {}
@@ -172,6 +173,8 @@ class Kern:
                                                None if "konto" in teile else self.q["konto"], person_konten)
                 if ko.get("da"):
                     self.q["konto"] = ko["buchungen"]
+                if "namen" in ko or not ko.get("da"):
+                    self.konto_namen = list(ko.get("namen") or [])
                 stand["konto"] = {**(stand.get("konto") or {}), "da": bool(ko.get("da")),
                                   "buchungen": len(ko.get("buchungen") or [])}
                 if "konto" in teile:
@@ -264,6 +267,7 @@ class Kern:
             "regeln": self.sp["regeln"],
             "einstellungen": self.sp["einstellungen"],
             "eintraege": len(self.sp["eintraege"]),
+            "kategorien_im_konto": self.konto_namen,
         }
 
     # ------------------------------------------------------------ Dienste

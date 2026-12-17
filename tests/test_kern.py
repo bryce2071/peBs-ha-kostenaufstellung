@@ -45,6 +45,9 @@ def test_einrichten_lesen_und_dienste(hass: Any) -> None:
         # Kontoauszüge: nur passende Kategorien gelesen, nicht der Supermarkt
         gelesen = {a[2].get("kategorie") for a in hass.services.aufrufe if a[1] == "buchungen"}
         assert "Lebensmittel/Supermarkt" not in gelesen and "Mobilitaet/Tanken" in gelesen
+        # … aber alle Namen für die Vorschläge in der Karte (auch Kategorien, die nicht gelesen werden)
+        assert "Lebensmittel/Supermarkt" in d["kategorien_im_konto"]
+        assert "Mobilitaet/KFZ Finanzierung, Leasing" in d["kategorien_im_konto"]
         # Zu entscheiden für den Assistenten
         offen = await _dienst(hass, "assistent_offen", {"mit_verworfen": True})
         assert offen["ok"] and offen["gruppen"][0]["key"] == "zuordnen"
@@ -101,7 +104,7 @@ def test_ohne_quellen(hass: Any) -> None:
         assert erg["ok"]
         assert [g["name"] for g in entry.runtime_data.sp["gruppen"]] == ["Haus"]
         d = await _dienst(leer, "daten")
-        assert d["posten"] == [] and d["offen"] == 0
+        assert d["posten"] == [] and d["offen"] == 0 and d["kategorien_im_konto"] == []
         entry.runtime_data.async_stop()
 
     _lauf(ablauf())
@@ -120,6 +123,7 @@ def test_quelle_meldet_sich(hass: Any) -> None:
         await aktion()
         dienste = {a[1] for a in hass.services.aufrufe}
         assert "kosten_belege" in dienste and "liste" not in dienste  # nur der Assistent neu gelesen
+        assert "Lebensmittel/Supermarkt" in kern.konto_namen  # Namen der Kategorien bleiben
         kern.async_stop()
 
     _lauf(ablauf())

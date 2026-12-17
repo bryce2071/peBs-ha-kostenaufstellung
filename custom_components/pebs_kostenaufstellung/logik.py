@@ -40,6 +40,7 @@ from .const import (
     MAX_EINTRAEGE,
     MAX_GRUPPEN,
     MAX_KONTEN,
+    MAX_KONTO_KATEGORIEN,
     MAX_REGELN,
     MAX_STICHWOERTER,
     MAX_TEXT,
@@ -241,6 +242,30 @@ def woerter_liste(roh: Any, maximal: int = MAX_STICHWOERTER) -> list[str]:
     return aus[:maximal]
 
 
+def konto_liste(roh: Any, maximal: int = MAX_KONTO_KATEGORIEN) -> list[str]:
+    """Kategorien aus peBs Kontoauszüge („Haupt/Unter“) aus Liste (Karte) oder Text – ohne Doppelte
+    (Mobilität = Mobilitaet). Namen können Kommas enthalten („Mobilitaet/KFZ Finanzierung, Leasing“): Im Text trennt ein
+    Komma deshalb nur vor dem nächsten „Haupt/…“ – ein Stück ohne Schrägstrich gehört noch zum Namen davor."""
+    if isinstance(roh, list):
+        teile = [str(x or "") for x in roh]
+    else:
+        teile = []
+        for zeile in re.split(r"[;\n]", str(roh or "")):
+            stuecke: list[str] = []
+            for s in zeile.split(","):
+                if stuecke and "/" not in s and "/" in stuecke[-1]:
+                    stuecke[-1] += "," + s
+                else:
+                    stuecke.append(s)
+            teile += stuecke
+    aus: list[str] = []
+    for t in teile:
+        t = txt(t, 80)
+        if t and kat_norm(t) and kat_norm(t) not in [kat_norm(x) for x in aus]:
+            aus.append(t)
+    return aus[:maximal]
+
+
 # ---------------------------------------------------------------- Kategorien
 
 def kategorien_fuer(art: str | None) -> list[dict[str, Any]]:
@@ -361,7 +386,7 @@ def gruppe_neu(roh: dict[str, Any], vorhanden: set[str]) -> dict[str, Any]:
     g = {"id": gid, "name": txt(roh.get("name"), 40) or "Gruppe", "art": art,
          "icon": _icon(roh.get("icon")) or ARTEN[art]["icon"],
          "fahrtenbuch": roh.get("fahrtenbuch") if roh.get("fahrtenbuch") in ("e", "v") and art == "fahrzeug" else "",
-         "stichwoerter": woerter_liste(roh.get("stichwoerter")), "konto": woerter_liste(roh.get("konto"), 10),
+         "stichwoerter": woerter_liste(roh.get("stichwoerter")), "konto": konto_liste(roh.get("konto")),
          "notiz": txt(roh.get("notiz"), 300), "aus": bool(roh.get("aus"))}
     if art == ART_PERSON:
         # Person im Haushalt (Name wie in Home Assistant), ihre Konten (automatisch: Konten nur mit ihrem Namen) und

@@ -143,7 +143,7 @@
         },
         "konto": {
           "name": "Kategorien aus dem Konto",
-          "description": "Kommagetrennt, z. B. Mobilitaet/KFZ Finanzierung, Leasing"
+          "description": "Liste – oder Text, in dem Komma bzw. Semikolon vor dem nächsten „Haupt/…“ trennt, z. B. Mobilitaet/KFZ Finanzierung, Leasing, Mobilität/Parken"
         },
         "notiz": {
           "name": "Notiz",

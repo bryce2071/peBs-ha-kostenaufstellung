@@ -191,6 +191,29 @@ def test_jahresbeitrag_verteilen_und_auswerten():
     assert s["gruppen"][benziner]["chronik"] == 1
 
 
+def test_kategorien_aus_dem_konto_mit_komma():
+    """Namen aus peBs Kontoauszüge können Kommas enthalten – als Liste (Karte) und als Text bleiben sie ganz."""
+    leasing = "Mobilitaet/KFZ Finanzierung, Leasing"
+    assert logik.konto_liste([leasing, "Mobilität/Parken", "Mobilitaet/Parken", ""]) == [leasing, "Mobilität/Parken"]
+    assert logik.konto_liste(f"{leasing}, Versicherungen/KFZ-Versicherung; Wohnen/Bauen / Renovieren") == [
+        leasing, "Versicherungen/KFZ-Versicherung", "Wohnen/Bauen / Renovieren"]
+    assert logik.konto_liste("Freizeit/Freizeit, Unterhaltung, Ausflug, Parks") == [
+        "Freizeit/Freizeit, Unterhaltung, Ausflug, Parks"]
+    assert len(logik.konto_liste([f"Haupt/Unter {i}" for i in range(40)])) == 20
+    sp = _speicher()
+    neu = logik.gruppe_aendern(sp, {"name": "Parkgebühren", "art": "sonstiges", "konto": ["Mobilität/Parken"]})
+    assert neu["ok"] and neu["gruppe"]["konto"] == ["Mobilität/Parken"]
+    stromer = _gid(sp, "Stromer")
+    logik.gruppe_aendern(sp, {"id": stromer, "konto": [leasing]})
+    assert next(g for g in sp["gruppen"] if g["id"] == stromer)["konto"] == [leasing]
+    assert logik.kat_norm(leasing) in logik.konto_kategorien_gewuenscht(sp["gruppen"])
+    p = _rechnen(sp)
+    assert (p["konto:b10"]["gruppe"], p["konto:b10"]["von"]) == (neu["gruppe"]["id"], "konto")
+    assert p["konto:b1"]["gruppe"] == stromer
+    # gespeicherte Gruppen überstehen das Prüfen beim Laden
+    assert logik.speicher_sauber(sp, HEUTE)["gruppen"][1]["konto"] == [leasing]
+
+
 def test_eintraege_und_gruppen():
     sp = _speicher()
     erg = logik.eintrag_aendern(sp, {"gruppe": "Benziner", "kategorie": "Reifen", "was": "Radmuttern nachgezogen",

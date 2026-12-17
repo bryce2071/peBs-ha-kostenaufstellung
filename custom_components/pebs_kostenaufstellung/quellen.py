@@ -3,7 +3,8 @@
 - peBs Kontoauszüge: ``pebs_kontoauszuege.buchungen`` je Kategorie (seit „ab“, nur was in die Auswertung zählt –
   ohne Umbuchungen), dazu die Buchungen, die der Assistent Belegen zugeordnet hat, Treffer für die Stichwörter
   der Gruppen (z. B. Kennzeichen) und ab 1.3.0 die Buchungen der Konten von Personen (nur mit einer Kategorie für
-  Personen); die Namen der Konten aus ``pebs_kontoauszuege.daten`` (Teil „konten“).
+  Personen); die Namen der Konten aus ``pebs_kontoauszuege.daten`` (Teil „konten“), ab 1.4.0 auch die Namen aller
+  Kategorien (Teil „kategorien_namen“) für die Vorschläge in der Karte.
 - peBs Assistent (ab 1.45.0): ``pebs_assistent.kosten_belege`` – ausgewertete Dokumente mit Betrag bzw. Feld „kosten“.
 - Fahrtenbuch: ``fahrtenbuch.liste`` – Namen der Fahrzeuge, Tankungen, je Monat km und Ladekosten.
 Fehlt eine Integration, bleibt ihr Teil leer; die anderen laufen weiter.
@@ -70,6 +71,7 @@ async def konto_holen(hass: HomeAssistant, gruppen: list[dict[str, Any]], ab: st
         return {"da": False, "buchungen": []}
     buchungen: dict[str, dict[str, Any]] = {str(b["id"]): b for b in vorhanden or [] if b.get("id")}
     kategorien: list[str] = []
+    namen: list[str] | None = None  # alle Kategorien dort – die Karte schlägt sie beim Tippen vor
     if vorhanden is None:
         namen_antwort = await _dienst(hass, KONTO_DOMAIN, "daten", {"teile": ["kategorien_namen"]}) or {}
         namen = [str(n) for n in namen_antwort.get("kategorien_namen") or [] if n]
@@ -98,7 +100,8 @@ async def konto_holen(hass: HomeAssistant, gruppen: list[dict[str, Any]], ab: st
         for konto in list(dict.fromkeys(person_konten or []))[:20]:
             await seiten({"konto": konto, "von": ab, "auswertung": True},
                          nur=lambda b: bool(logik.person_kategorie_buchung(b)))
-    return {"da": True, "buchungen": list(buchungen.values()), "kategorien": kategorien}
+    return {"da": True, "buchungen": list(buchungen.values()), "kategorien": kategorien,
+            **({"namen": namen} if namen is not None else {})}
 
 
 async def dokumente_holen(hass: HomeAssistant, ab: str) -> dict[str, Any]:

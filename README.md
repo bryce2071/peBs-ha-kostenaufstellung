@@ -107,6 +107,11 @@ ansicht: gruppen           # optional: gruppen oder kategorien
   Knopf mit ihrem Namen), **Wenn die Gruppe nicht erkennbar ist** (Standard je Kategorie – nur bei mehreren Gruppen
   einer Art, nicht für Personen), Regeln, Stand der Quellen
 - Gruppe einer Person: Person im Haushalt, Konten (automatisch oder gewählt), welche Kategorien von dort zählen
+- **Kategorien aus dem Konto** einer Gruppe (ab 1.4.0): einen Teil des Namens tippen (z. B. „Park“) – darunter stehen
+  die passenden Kategorien aus peBs Kontoauszüge (alle getippten Wörter, Umlaute egal); Antippen oder ↵ übernimmt eine
+  als Chip, ✕ nimmt sie heraus. „schon bei …“ zeigt Kategorien, die eine andere Gruppe schon hat. Namen mit Komma
+  („KFZ Finanzierung, Leasing“) bleiben ganz; noch Getipptes wird beim Speichern nur übernommen, wenn es genau eine
+  Kategorie nennt – sonst sagt der Knopf, dass erst ein Vorschlag gewählt werden muss.
 - Formular „Zuordnen“: auf Wunsch Regel (Vertrag, Empfänger), **Kennzeichen merken**, **Standard der Kategorie**
 - Sprung aus anderen Karten: `window.pebsKosten.oeffnen(hass, { dokument | key | gruppe })` bzw.
   `?pebs_kosten=<Posten>` / `?pebs_kosten_gruppe=<Gruppe>`
@@ -115,11 +120,11 @@ ansicht: gruppen           # optional: gruppen oder kategorien
 
 | Dienst | Zweck |
 |---|---|
-| `daten` | alles für die Karte (nur Antwort; ab 1.3.0 mit `haushalt`, `konten` und je Person `konten_aktiv`) |
+| `daten` | alles für die Karte (nur Antwort; ab 1.3.0 mit `haushalt`, `konten` und je Person `konten_aktiv`; ab 1.4.0 mit `kategorien_im_konto` – alle Kategorien aus peBs Kontoauszüge für die Vorschläge) |
 | `aktualisieren` | Quellen jetzt neu lesen |
 | `zuordnen` | `key`/`keys`, `gruppe`, `kategorie` – oder `aus`, `zurueck`; mit `regel` (vertrag, name, text) für alle passenden; `kennzeichen` (merken), `standard` (Standard der Kategorie) |
 | `eintrag` | eigener Eintrag: `datum`, `gruppe`, `kategorie`, `was`, `betrag` (leer = Chronik), `km`, `notiz`, `jahr`; `id` + `loeschen` |
-| `gruppe` | Gruppe anlegen/ändern (`name`, `art`, `icon`, `fahrtenbuch` e/v, `stichwoerter`, `konto`, `notiz`, `aus`, `nach`; bei `art: person` auch `person`, `konten_auto`, `konten`, `konto_kategorien`) oder `loeschen` |
+| `gruppe` | Gruppe anlegen/ändern (`name`, `art`, `icon`, `fahrtenbuch` e/v, `stichwoerter`, `konto` – Liste der Kategorien aus peBs Kontoauszüge, als Text trennt ein Komma nur vor dem nächsten „Haupt/…“, `notiz`, `aus`, `nach`; bei `art: person` auch `person`, `konten_auto`, `konten`, `konto_kategorien`) oder `loeschen` |
 | `regel` | Regel löschen (`id`, `loeschen`) |
 | `notiz` | Notiz an einem Posten (`key`, `text`) |
 | `einstellungen` | `ab` (Startdatum) oder `standard` ({Kategorie: Gruppe}, leer = selbst entscheiden) |
