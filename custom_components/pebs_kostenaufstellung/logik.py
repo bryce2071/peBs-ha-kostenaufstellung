@@ -287,13 +287,18 @@ def kategorien_fuer(art: str | None) -> list[dict[str, Any]]:
 
 
 def kategorie_finden(wert: Any, art: str | None = None) -> str | None:
-    """Kategorie nach Kennung oder Namen (auch ungefähr: „Reifen“ → reifen, „Radwechsel“ → reifen)."""
-    w = norm(wert)
+    """Kategorie nach Kennung oder Namen (auch ungefähr: „Reifen“ → reifen, „Radwechsel“ → reifen). Die Kennung zählt
+    zuerst und unverändert (ab 1.7.1 – „essen_gehen“ wurde über norm() zu „essen gehen“ und fand sich nicht)."""
+    roh = str(wert or "").strip()
+    w = norm(roh)
     if not w:
         return None
     kandidaten = kategorien_fuer(art) or KATEGORIEN
     for k in kandidaten:
-        if w in (k["id"], norm(k["name"])):
+        if roh == k["id"]:
+            return k["id"]
+    for k in kandidaten:
+        if w in (norm(k["id"]), norm(k["name"])):
             return k["id"]
     for k in kandidaten:
         if any(norm(t) == w for t in k["name"].replace("&", "/").split("/")):
@@ -659,12 +664,18 @@ def person_kategorie_buchung(p: dict[str, Any]) -> str | None:
 
 def gruppe_finden(wert: Any, gruppen: list[dict[str, Any]]) -> str | None:
     """Gruppe nach Kennung oder Namen (genau, sonst eindeutig enthalten: „Muster Kombi“ → Kombi) – bei Personen auch
-    nach dem Namen der Person."""
-    w = norm(wert)
+    nach dem Namen der Person. Ab 1.7.1 zählt die Kennung zuerst und unverändert: norm() macht aus „_“ ein Leerzeichen,
+    bis dahin fand sich eine Gruppe deshalb nur über ihren Namen – nach dem Umbenennen („g_garage“ heißt jetzt
+    „Stellplatz & Garage“) gar nicht mehr, bei ähnlichen Namen („Bahn“, „Bus & Bahn“) sogar die falsche."""
+    roh = str(wert or "").strip()
+    for g in gruppen:
+        if roh and roh == g["id"]:
+            return g["id"]
+    w = norm(roh)
     if not w:
         return None
     for g in gruppen:
-        if w in (g["id"], norm(g["name"])) or (ist_person(g) and w == norm(person_name(g))):
+        if w in (norm(g["id"]), norm(g["name"])) or (ist_person(g) and w == norm(person_name(g))):
             return g["id"]
     treffer = [g["id"] for g in gruppen if len(norm(g["name"])) >= 2 and (
         _wort_passt(g["name"], w) or (len(w) >= 3 and _wort_passt(w, norm(g["name"]))))]

@@ -67,6 +67,10 @@
   ein Beleg, der von selbst einer Person gilt (nicht `hand`/`regel`), wird bei bekanntem Bon „einkauf“ (Schritt 3),
   `_paare_finden` lässt Buchungen mit Bon aus. Stände „einkauf“ und „doppelt“ zeigt die Karte nicht (nur in Details
   und im Chip des Assistenten). Tests: `tests/test_einkaeufe.py` (erfundene Daten).
+- Ab 1.7.1: `gruppe_finden` und `kategorie_finden` vergleichen die Kennung zuerst unverändert – `norm()` macht aus „_“
+  ein Leerzeichen, sonst finden sich Kennungen wie `g_…` nur über den Namen (nach dem Umbenennen gar nicht, bei
+  ähnlichen Namen die falsche Gruppe). Kennungen nie über `norm()` allein vergleichen. Test:
+  `test_logik.test_kennung_genau_auch_nach_umbenennen`.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

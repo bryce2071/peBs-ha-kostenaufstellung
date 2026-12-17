@@ -51,6 +51,32 @@ def test_stichwoerter_am_wortanfang():
     assert logik.kategorie_finden("Radwechsel", "fahrzeug") == "reifen"
 
 
+def test_kennung_genau_auch_nach_umbenennen():
+    """1.7.1: Gruppe und Kategorie über ihre Kennung finden – mit „_“, nach dem Umbenennen, bei „&“ und ähnlichen
+    Namen. Vorher machte norm() aus „g_garage“ „g garage“ und es blieb nur der Name: nach dem Umbenennen kam
+    „Bitte eine Gruppe wählen.“, bei „Bahn“ neben „Bus & Bahn“ sogar die falsche Gruppe."""
+    sp = _speicher()
+    for name in ("Bahn", "Bus & Bahn", "Garage"):
+        assert logik.gruppe_aendern(sp, {"name": name, "art": "sonstiges"})["ok"]
+    bus_bahn, garage = _gid(sp, "Bus & Bahn"), _gid(sp, "Garage")
+    assert logik.gruppe_aendern(sp, {"id": garage, "name": "Stellplatz & Garage"})["ok"]  # Kennung bleibt
+    for g in sp["gruppen"]:
+        assert logik.gruppe_finden(g["id"], sp["gruppen"]) == g["id"], g["name"]
+    assert logik.gruppe_finden("Bus & Bahn", sp["gruppen"]) == bus_bahn
+    assert logik.gruppe_finden(f" {garage.upper()} ", sp["gruppen"]) == garage
+    assert logik.gruppe_finden("", sp["gruppen"]) is None
+    # mehrere markierte auf einmal in die umbenannte Gruppe, Kategorie je Posten automatisch
+    erg = logik.zuordnung_setzen(sp, ["konto:b10", "konto:b4"], gruppe=garage, kategorie="")
+    assert erg["ok"] and erg["gruppe"] == garage and erg["text"].startswith("2 Posten zu „Stellplatz & Garage“")
+    assert sp["zuordnungen"]["konto:b10"]["gruppe"] == garage
+    erg = logik.eintrag_aendern(sp, {"gruppe": bus_bahn, "was": "Monatskarte", "betrag": 49}, HEUTE)
+    assert erg["ok"] and sp["eintraege"][-1]["gruppe"] == bus_bahn
+    # jede Kategorie über ihre Kennung – für jede Art, zu der sie gehört, und ohne Art
+    for k in logik.KATEGORIEN:
+        for art in [*k["arten"], None]:
+            assert logik.kategorie_finden(k["id"], art) == k["id"], (k["id"], art)
+
+
 def test_startgruppen_aus_dem_fahrtenbuch():
     sp = _speicher()
     namen = [(g["name"], g["art"], g["fahrtenbuch"]) for g in sp["gruppen"]]
