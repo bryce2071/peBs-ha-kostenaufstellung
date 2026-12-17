@@ -10,6 +10,9 @@ Begriffe
 - **Zuordnung**: Gruppe und Kategorie eines Postens – von Hand (zuordnungen), von Claude bei der Auswertung im
   Assistenten (Feld „kosten“), über Regeln (Vertrag, Name, Text) oder von selbst (Fahrtenbuch, Stichwörter, Kategorie
   im Konto, einzige passende Gruppe). Ohne Zuordnung, aber typisch für eine Gruppe → „offen“ (Zu entscheiden).
+- **Person** (ab 1.3.0): Gruppe der Art „person“ für eine Person im Haushalt. Dorthin kommen Belege „für“ diese Person
+  (Person im peBs Assistent: von Claude erkannt oder von Hand gewählt) und Buchungen von ihren eigenen Konten – beides nur
+  mit einer Kategorie für Personen (Arzt, Zahnarzt, Kleidung, Mittagessen …), außer die Person ist von Hand gewählt.
 """
 
 from __future__ import annotations
@@ -23,6 +26,8 @@ from datetime import date, timedelta
 from typing import Any
 
 from .const import (
+    ALLGEMEIN,
+    ART_PERSON,
     ARTEN,
     BEOBACHTEN,
     BEOBACHTEN_KONTO,
@@ -34,10 +39,13 @@ from .const import (
     KONTO_ART,
     MAX_EINTRAEGE,
     MAX_GRUPPEN,
+    MAX_KONTEN,
     MAX_REGELN,
     MAX_STICHWOERTER,
     MAX_TEXT,
     PAAR_TAGE,
+    PERSON_KATEGORIEN,
+    PERSON_TEXT_HAUPT,
     STANDARD_NICHT,
     ZU_ENTSCHEIDEN_MAX,
 )
@@ -55,7 +63,10 @@ VON_TEXT = {
     "name": "Name der Gruppe im Beleg",
     "einzig": "einzige passende Gruppe",
     "standard": "Standard für diese Kategorie",
+    "person": "für diese Person laut peBs Assistent",
+    "konto_person": "vom Konto dieser Person",
 }
+NUR_PERSON = "nur-person"  # Art für kategorien_fuer: nur die Kategorien für Personen (ohne gemeinsame wie Sonstiges)
 STATUS = ("zugeordnet", "offen", "aus", "fahrtenbuch", "ignoriert")
 REGEL_ARTEN = ("vertrag", "name", "text")
 REGEL_ART_NAME = {"vertrag": "Vertrag", "name": "Name", "text": "Text"}
@@ -233,6 +244,12 @@ def woerter_liste(roh: Any, maximal: int = MAX_STICHWOERTER) -> list[str]:
 # ---------------------------------------------------------------- Kategorien
 
 def kategorien_fuer(art: str | None) -> list[dict[str, Any]]:
+    """Kategorien einer Art von Gruppe – ohne Art alle; ALLGEMEIN: alle außer denen nur für Personen (so erkennt
+    man Fahrzeug und Haus wie vor 1.3.0); NUR_PERSON: nur die für Personen."""
+    if art == ALLGEMEIN:
+        return [k for k in KATEGORIEN if set(k["arten"]) - {ART_PERSON}]
+    if art == NUR_PERSON:
+        return [k for k in KATEGORIEN if k["id"] in PERSON_KATEGORIEN]
     return [k for k in KATEGORIEN if not art or art in k["arten"]]
 
 
@@ -252,11 +269,18 @@ def kategorie_finden(wert: Any, art: str | None = None) -> str | None:
 
 
 def kategorie_aus_konto(kat_konto: str, art: str | None = None) -> str | None:
+    """Kategorie aus der Kategorie im Konto – genau („Gesundheit/Apotheke“), sonst über die Hauptkategorie (konto_haupt:
+    „Gesundheit/…“ → Arzt & Gesundheit)."""
     kn = kat_norm(kat_konto)
     if not kn:
         return None
-    for k in kategorien_fuer(art):
+    kandidaten = kategorien_fuer(art)
+    for k in kandidaten:
         if kn in [kat_norm(x) for x in k["konto"]]:
+            return k["id"]
+    haupt = kn.partition("/")[0]
+    for k in kandidaten:
+        if haupt and haupt in [norm(x) for x in k.get("konto_haupt") or []]:
             return k["id"]
     return None
 
@@ -286,10 +310,12 @@ def beobachtet_konto(kat_konto: str) -> bool:
 
 
 def konto_kategorien_gewuenscht(gruppen: list[dict[str, Any]]) -> list[str]:
-    """Welche Kategorien aus peBs Kontoauszüge gelesen werden (normalisiert)."""
+    """Welche Kategorien aus peBs Kontoauszüge gelesen werden (normalisiert). Die Kategorien für Personen nicht – deren
+    Buchungen kommen von den Konten der Personen (quellen.konto_holen)."""
     aus: list[str] = []
     for k in KATEGORIEN:
-        aus += k["konto"]
+        if k["id"] not in PERSON_KATEGORIEN:
+            aus += k["konto"]
     aus += list(BEOBACHTEN_KONTO)
     aus += ["Finanzen/Steuern", "Mobilitaet/Sonstiges Mobilitaet"]  # Kfz-Steuer steht oft hier
     for g in gruppen:
@@ -332,11 +358,41 @@ def gruppe_neu(roh: dict[str, Any], vorhanden: set[str]) -> dict[str, Any]:
         gid = f"{basis}_{n}"
         n += 1
     art = roh.get("art") if roh.get("art") in ARTEN else "sonstiges"
-    return {"id": gid, "name": txt(roh.get("name"), 40) or "Gruppe", "art": art,
-            "icon": _icon(roh.get("icon")) or ARTEN[art]["icon"],
-            "fahrtenbuch": roh.get("fahrtenbuch") if roh.get("fahrtenbuch") in ("e", "v") else "",
-            "stichwoerter": woerter_liste(roh.get("stichwoerter")), "konto": woerter_liste(roh.get("konto"), 10),
-            "notiz": txt(roh.get("notiz"), 300), "aus": bool(roh.get("aus"))}
+    g = {"id": gid, "name": txt(roh.get("name"), 40) or "Gruppe", "art": art,
+         "icon": _icon(roh.get("icon")) or ARTEN[art]["icon"],
+         "fahrtenbuch": roh.get("fahrtenbuch") if roh.get("fahrtenbuch") in ("e", "v") and art == "fahrzeug" else "",
+         "stichwoerter": woerter_liste(roh.get("stichwoerter")), "konto": woerter_liste(roh.get("konto"), 10),
+         "notiz": txt(roh.get("notiz"), 300), "aus": bool(roh.get("aus"))}
+    if art == ART_PERSON:
+        # Person im Haushalt (Name wie in Home Assistant), ihre Konten (automatisch: Konten nur mit ihrem Namen) und
+        # welche Kategorien von dort zählen (None = alle für Personen)
+        kats = roh.get("konto_kategorien")
+        g.update(person=txt(roh.get("person"), 60) or g["name"],
+                 konten_auto=wahr(roh.get("konten_auto"), True),
+                 konten=_konten_liste(roh.get("konten")),
+                 konto_kategorien=[k for k in dict.fromkeys(str(x) for x in kats) if k in PERSON_KATEGORIEN]
+                 if isinstance(kats, (list, tuple)) else None)
+    return g
+
+
+def wahr(wert: Any, standard: bool = False) -> bool:
+    """Ja/Nein aus Dienst-Daten („true“, „ja“, 1 …) – fehlt der Wert, gilt der Standard."""
+    if wert is None or wert == "":
+        return standard
+    if isinstance(wert, str):
+        return wert.strip().lower() in ("1", "true", "ja", "yes", "on", "an")
+    return bool(wert)
+
+
+def _konten_liste(roh: Any) -> list[str]:
+    """Kontonamen (wie in peBs Kontoauszüge) – Liste oder Text mit Semikolon bzw. Zeilen (Namen können Kommas haben)."""
+    teile = roh if isinstance(roh, (list, tuple)) else re.split(r"[;\n]", str(roh or ""))
+    aus: list[str] = []
+    for t in teile:
+        t = txt(t, 80)
+        if t and t not in aus:
+            aus.append(t)
+    return aus[:MAX_KONTEN]
 
 
 def _icon(wert: Any) -> str:
@@ -350,6 +406,8 @@ def speicher_sauber(roh: Any, heute: date) -> dict[str, Any]:
     if not isinstance(roh, dict):
         return sp
     sp["gestartet"] = bool(roh.get("gestartet"))
+    if roh.get("personen_v"):
+        sp["personen_v"] = int(roh.get("personen_v") or 1)
     ids: set[str] = set()
     for g in roh.get("gruppen") or []:
         if isinstance(g, dict) and _ID.match(str(g.get("id") or "")) and g["id"] not in ids:
@@ -476,15 +534,104 @@ def eintrag_aendern(sp: dict[str, Any], d: dict[str, Any], heute: date) -> dict[
             "text": "Eintrag gespeichert." if alt else "Eintrag angelegt."}
 
 
+# ---------------------------------------------------------------- Personen (ab 1.3.0)
+
+def ist_person(g: dict[str, Any] | None) -> bool:
+    return bool(g) and g.get("art") == ART_PERSON
+
+
+def person_name(g: dict[str, Any]) -> str:
+    """Name der Person im Haushalt (wie in Home Assistant) – sonst der Name der Gruppe."""
+    return txt(g.get("person"), 60) or g.get("name") or ""
+
+
+def person_gruppe(name: Any, gruppen: list[dict[str, Any]]) -> str | None:
+    """Personen-Gruppe zu einem Namen aus dem Assistenten („für Anna“): genau gleich, sonst eindeutig als eigenes Wort
+    („Anna Muster“ → Anna). Ausgeblendete Gruppen zählen nicht."""
+    n = norm(name)
+    if not n:
+        return None
+    personen = [g for g in gruppen if ist_person(g) and not g.get("aus")]
+    genau = [g["id"] for g in personen if n in (norm(person_name(g)), norm(g["name"]))]
+    if genau:
+        return genau[0]
+    treffer = [g["id"] for g in personen if any(_name_passt(x, n) for x in {person_name(g), g["name"]} if x)]
+    return treffer[0] if len(treffer) == 1 else None
+
+
+def konten_der_person(g: dict[str, Any], konten: list[str], haushalt: list[str]) -> list[str]:
+    """Konten einer Personen-Gruppe: von Hand gewählt, sonst automatisch – die Konten, in deren Namen genau diese Person
+    aus dem Haushalt steht („PayPal Anna“; Gemeinschaftskonten wie „Giro Anna Ben“ nicht)."""
+    if not ist_person(g):
+        return []
+    if not g.get("konten_auto", True):
+        return list(g.get("konten") or [])[:MAX_KONTEN]
+    name = person_name(g)
+    andere = [h for h in haushalt if norm(h) and norm(h) != norm(name)]
+    aus: list[str] = []
+    for k in konten:
+        kn = norm(k)
+        if _name_passt(name, kn) and not any(_name_passt(h, kn) for h in andere) and k not in aus:
+            aus.append(k)
+    return aus[:MAX_KONTEN]
+
+
+def person_konten(sp: dict[str, Any], konten: list[str], haushalt: list[str]) -> dict[str, str]:
+    """Kontoname → Personen-Gruppe (nur eingeblendete Gruppen; hat ein Konto zwei Personen, gilt keine)."""
+    aus: dict[str, str] = {}
+    doppelt: set[str] = set()
+    for g in sp["gruppen"]:
+        if not ist_person(g) or g.get("aus"):
+            continue
+        for k in konten_der_person(g, konten, haushalt):
+            if k in aus and aus[k] != g["id"]:
+                doppelt.add(k)
+            aus.setdefault(k, g["id"])
+    return {k: v for k, v in aus.items() if k not in doppelt}
+
+
+def personen_anlegen(sp: dict[str, Any], haushalt: list[str]) -> list[str]:
+    """Für jede Person im Haushalt (Personen in Home Assistant) eine Gruppe der Art Person – außer, es gibt schon eine
+    (auch ausgeblendet). Antwort: die Namen der angelegten."""
+    angelegt: list[str] = []
+    for name in haushalt:
+        name = txt(name, 40)
+        if not name or len(sp["gruppen"]) >= MAX_GRUPPEN:
+            continue
+        if any(norm(name) in (norm(person_name(g)) if ist_person(g) else "", norm(g["name"])) for g in sp["gruppen"]):
+            continue
+        g = gruppe_neu({"name": name, "art": ART_PERSON, "person": name}, {x["id"] for x in sp["gruppen"]})
+        sp["gruppen"].append(g)
+        angelegt.append(name)
+    return angelegt
+
+
+def person_kategorie_buchung(p: dict[str, Any]) -> str | None:
+    """Kategorie für eine Person aus einer Buchung (Posten oder Buchung von peBs Kontoauszüge): die Kategorie im Konto
+    (genau, sonst die Hauptkategorie wie „Gesundheit“) – der Text nur bei unklaren Hauptkategorien (Sonstiges,
+    Lifestyle …). Lebensmittel, Urlaub oder Wohnen auf der eigenen Karte gelten meist allen: keine Kategorie."""
+    kk = p.get("kat_konto")
+    if kk is None:
+        kk = f"{p.get('kategorie') or ''}/{p.get('unterkategorie') or ''}".strip("/")
+    kat = kategorie_aus_konto(kk, NUR_PERSON)
+    if kat:
+        return kat
+    if kat_norm(kk).partition("/")[0] in [norm(h) for h in PERSON_TEXT_HAUPT]:
+        text = p.get("text") if p.get("kat_konto") is not None else _konto_text(p)
+        return kategorie_aus_text(text or p.get("titel"), NUR_PERSON)
+    return None
+
+
 # ---------------------------------------------------------------- Gruppen finden
 
 def gruppe_finden(wert: Any, gruppen: list[dict[str, Any]]) -> str | None:
-    """Gruppe nach Kennung oder Namen (genau, sonst eindeutig enthalten: „Muster Kombi“ → Kombi)."""
+    """Gruppe nach Kennung oder Namen (genau, sonst eindeutig enthalten: „Muster Kombi“ → Kombi) – bei Personen auch
+    nach dem Namen der Person."""
     w = norm(wert)
     if not w:
         return None
     for g in gruppen:
-        if w in (g["id"], norm(g["name"])):
+        if w in (g["id"], norm(g["name"])) or (ist_person(g) and w == norm(person_name(g))):
             return g["id"]
     treffer = [g["id"] for g in gruppen if len(norm(g["name"])) >= 2 and (
         _wort_passt(g["name"], w) or (len(w) >= 3 and _wort_passt(w, norm(g["name"]))))]
@@ -597,6 +744,9 @@ def posten_bauen(quellen: dict[str, Any], sp: dict[str, Any], heute: date) -> li
             "km": ganz(kosten.get("km_stand")), "zeitraum": _zeitraum(kosten.get("zeitraum")),
             "aufgaben": erledigt[:8], "schluessel_alt": [f"konto:{b.get('id')}" for b in bez],
             "betrag_info": info,
+            # ab 1.3.0 (peBs Assistent ab 1.47.0): für wen – von Claude erkannt oder im Assistenten von Hand gewählt
+            "person": txt(d.get("person"), 60),
+            "person_von": d.get("person_von") if d.get("person_von") in ("hand", "claude") else "",
         })
 
     for bid, b in buchungen.items():
@@ -753,6 +903,16 @@ def konto_allgemein(kat_konto: str) -> bool:
 
 
 def _kategorie_fuer(p: dict[str, Any], art: str | None) -> str | None:
+    """Kategorie eines Postens für eine Art von Gruppe – ohne Art ohne die Kategorien nur für Personen (ALLGEMEIN); für
+    Personen zuerst deren eigene (Zahnarzt, Kleidung …), dann die gemeinsamen (Versicherung, Anwalt)."""
+    if art is None:
+        art = ALLGEMEIN
+    if art == ART_PERSON:
+        return _kategorie_einfach(p, NUR_PERSON) or _kategorie_einfach(p, ART_PERSON)
+    return _kategorie_einfach(p, art)
+
+
+def _kategorie_einfach(p: dict[str, Any], art: str) -> str | None:
     kk = p.get("kat_konto") or ""
     aus_konto = kategorie_aus_konto(kk, art)
     if aus_konto and not konto_allgemein(kk):
@@ -763,10 +923,12 @@ def _kategorie_fuer(p: dict[str, Any], art: str | None) -> str | None:
     return kategorie_aus_text(p.get("titel"), art) or kategorie_aus_text(p.get("text"), art) or aus_konto
 
 
-def zuordnen(posten: list[dict[str, Any]], sp: dict[str, Any], fb_seit: str = "") -> list[dict[str, Any]]:
+def zuordnen(posten: list[dict[str, Any]], sp: dict[str, Any], fb_seit: str = "",
+             person_konten: dict[str, str] | None = None) -> list[dict[str, Any]]:
     """Gruppe, Kategorie und Stand je Posten bestimmen (ändert und liefert die Liste). Reihenfolge: von Hand, eigener
     Eintrag, Fahrtenbuch, Claude, Regeln, Tanken/Laden seit dem Fahrtenbuch, Stichwörter (auch Kennzeichen) und Name
-    der Gruppe, Kategorie im Konto, Tanken/Laden davor, einzige passende Gruppe, Standard der Kategorie – sonst offen."""
+    der Gruppe, Kategorie im Konto, Person (Beleg „für …“, Konto der Person), Tanken/Laden davor, einzige passende
+    Gruppe, Standard der Kategorie – sonst offen. person_konten: Kontoname → Personen-Gruppe (person_konten())."""
     gruppen = [g for g in sp["gruppen"] if not g.get("aus")]
     alle_gruppen = sp["gruppen"]
     fb_gruppe = {g["fahrtenbuch"]: g["id"] for g in gruppen if g.get("fahrtenbuch")}
@@ -774,7 +936,7 @@ def zuordnen(posten: list[dict[str, Any]], sp: dict[str, Any], fb_seit: str = ""
     for p in posten:
         p.update(gruppe=None, kategorie=None, von="", status="ignoriert", grund="", vorschlag=None)
         p["notiz"] = sp["notizen"].get(p["key"], "")
-        _zuordnen_einer(p, sp, gruppen, alle_gruppen, fb_gruppe, standard, fb_seit)
+        _zuordnen_einer(p, sp, gruppen, alle_gruppen, fb_gruppe, standard, fb_seit, person_konten or {})
         # Tanken und Laden zählt seit seinem Start das Fahrtenbuch – auch Belege und Buchungen, die eine Regel oder
         # Claude dem Fahrzeug zuordnet (nur von Hand Zugeordnetes zählt trotzdem)
         if p["status"] == "zugeordnet" and p["quelle"] in ("dok", "konto") and p["von"] != "hand" and fb_seit and \
@@ -785,9 +947,50 @@ def zuordnen(posten: list[dict[str, Any]], sp: dict[str, Any], fb_seit: str = ""
     return posten
 
 
+def _person_zuordnen(p: dict[str, Any], gruppen: list[dict[str, Any]], person_konten: dict[str, str]) -> bool:
+    """Ab 1.3.0: Posten einer Person zuordnen – ein Beleg „für“ sie (Person im peBs Assistent) oder eine Buchung von
+    ihrem Konto. Nur Ausgaben mit Betrag. Von Claude erkannte Personen und Konten nur mit einer Kategorie für Personen
+    (Arzt, Zahnarzt, Kleidung, Mittagessen …) – an eine Person adressierte Haushaltsrechnungen bleiben draußen; eine von
+    Hand gewählte Person gilt immer (Kategorie notfalls Sonstiges)."""
+    if p.get("betrag") is None:
+        return False
+    if p["quelle"] == "dok":
+        gid = person_gruppe(p.get("person"), gruppen)
+        if not gid or _titel_fahrzeug_haus(p):
+            return False
+        k = p.get("kosten") or {}
+        kat = (kategorie_finden(k.get("kategorie"), ART_PERSON) if k.get("kategorie") else None) or \
+            _kategorie_fuer(p, ART_PERSON)
+        hand = p.get("person_von") == "hand"
+        if not hand and kat not in PERSON_KATEGORIEN:
+            return False
+        name = _gruppe(gruppen, gid)["name"]
+        p.update(gruppe=gid, kategorie=kat or KATEGORIE_SONSTIGES, von="person", status="zugeordnet",
+                 grund=f"für {name} – {'im Assistenten von dir gewählt' if hand else 'laut peBs Assistent'}")
+        return True
+    if p["quelle"] == "konto" and p.get("konto") in person_konten:
+        g = _gruppe(gruppen, person_konten[p["konto"]])
+        kat = person_kategorie_buchung(p)
+        erlaubt = g.get("konto_kategorien") if g else None
+        if not g or not kat or (erlaubt is not None and kat not in erlaubt):
+            return False
+        p.update(gruppe=g["id"], kategorie=kat, von="konto_person", status="zugeordnet",
+                 grund=f"vom Konto {p['konto']} ({g['name']})")
+        return True
+    return False
+
+
+def _titel_fahrzeug_haus(p: dict[str, Any]) -> bool:
+    """Sagt der Titel eines Belegs Fahrzeug oder Haus (Werkstatt, Handwerker …)? Dann gilt er keiner Person – auch wenn
+    er an sie adressiert ist. Nur der Titel: im Text einer Arztrechnung steht oft „Gebührenordnung“."""
+    kat = kategorie_aus_text(p.get("titel"), ALLGEMEIN)
+    return bool(kat) and ART_PERSON not in KAT[kat]["arten"]
+
+
 def _zuordnen_einer(p: dict[str, Any], sp: dict[str, Any], gruppen: list[dict[str, Any]],
                     alle_gruppen: list[dict[str, Any]], fb_gruppe: dict[str, str], standard: dict[str, str],
-                    fb_seit: str) -> None:
+                    fb_seit: str, person_konten: dict[str, str] | None = None) -> None:
+    person_konten = person_konten or {}
     # 1. von Hand (auch eine frühere Zuordnung der Buchung, bevor sie an einen Beleg kam)
     z = next((sp["zuordnungen"][k] for k in [p["key"], *(p.get("schluessel_alt") or [])]
               if k in sp["zuordnungen"]), None)
@@ -820,9 +1023,16 @@ def _zuordnen_einer(p: dict[str, Any], sp: dict[str, Any], gruppen: list[dict[st
     k = p.get("kosten") or {}
     if k:
         if k.get("keine"):
-            p.update(status="ignoriert", von="claude", grund="laut Claude keine Ausgabe einer Gruppe")
+            # keine Gruppe – ab 1.3.0 kann der Beleg trotzdem einer Person gelten (Arzt, Kleidung …)
+            if not _person_zuordnen(p, gruppen, person_konten):
+                p.update(status="ignoriert", von="claude", grund="laut Claude keine Ausgabe einer Gruppe")
             return
         gid = gruppe_finden(k.get("gruppe"), gruppen)
+        if gid and ist_person(_gruppe(gruppen, gid)) and p.get("person_von") == "hand":
+            # Person im Assistenten von Hand geändert: die gilt (bei „niemand Bestimmtes“ keine Person)
+            if _person_zuordnen(p, gruppen, person_konten):
+                return
+            gid = None
         if gid:
             art = _art(gruppen, gid)
             p.update(gruppe=gid, kategorie=kategorie_finden(k.get("kategorie"), art) or _kategorie_fuer(p, art)
@@ -854,9 +1064,14 @@ def _zuordnen_einer(p: dict[str, Any], sp: dict[str, Any], gruppen: list[dict[st
             fb_gruppe.get("v" if kat_allg == "benzin" else "e"):
         p.update(status="fahrtenbuch", grund="zählt im Fahrtenbuch")
         return
+    # 5b. ab 1.3.0: Beleg „für“ eine Person – vor Stichwörtern und Namen der Gruppen („Rechnung Hausarzt“ ist nicht Haus)
+    if p["quelle"] == "dok" and _person_zuordnen(p, gruppen, person_konten):
+        return
     # 6. Stichwörter der Gruppen (z. B. Kennzeichen), Name der Gruppe, Kategorie im Konto
     if p["quelle"] == "dok":
-        namen = gruppen_nach_name(f"{p.get('fahrzeug') or ''} {p.get('titel') or ''}", gruppen) or \
+        # Namen von Personen zählen hier nicht – dafür gibt es die Person des Belegs (Schritt 5b)
+        namen = gruppen_nach_name(f"{p.get('fahrzeug') or ''} {p.get('titel') or ''}",
+                                  [g for g in gruppen if not ist_person(g)]) or \
             gruppen_nach_name(p.get("fahrzeug") or "", [g for g in gruppen if g["art"] == "fahrzeug"], kurz=True)
     elif p["quelle"] == "konto" and art_bedarf == "fahrzeug":
         # Buchung rund ums Auto: auch kurze Namen („Leasing XY“) – nur unter den Fahrzeugen
@@ -876,6 +1091,10 @@ def _zuordnen_einer(p: dict[str, Any], sp: dict[str, Any], gruppen: list[dict[st
             p["vorschlag"] = {"gruppe": kandidaten[0], "kategorie": _kategorie_fuer(p, _art(gruppen, kandidaten[0])),
                               "grund": "passt zu mehreren Gruppen: " + ", ".join(
                                   _gruppe(gruppen, g)["name"] for g in kandidaten)}
+    # 6b. ab 1.3.0: Buchung vom Konto einer Person (nicht, wenn sie nach Fahrzeug oder Haus aussieht)
+    if p["quelle"] == "konto" and (kat_allg is None or ART_PERSON in KAT[kat_allg]["arten"]) and \
+            not p["vorschlag"] and _person_zuordnen(p, gruppen, person_konten):
+        return
     # 7. Tanken vor dem Fahrtenbuch → Verbrenner, Laden → E-Auto
     if kat_allg in FAHRTENBUCH_KATEGORIEN and fb_gruppe.get("v" if kat_allg == "benzin" else "e"):
         p.update(gruppe=fb_gruppe["v" if kat_allg == "benzin" else "e"], kategorie=kat_allg, von="fahrtenbuch",
@@ -883,12 +1102,14 @@ def _zuordnen_einer(p: dict[str, Any], sp: dict[str, Any], gruppen: list[dict[st
         return
     # 8. Typisch für eine Gruppe? Einzige passende Gruppe bzw. Standard der Kategorie → zuordnen, sonst entscheiden
     relevant = bool(k) or (p["quelle"] == "konto" and (beobachtet_konto(kk) or (
-        kat_allg in BEOBACHTEN and not kategorie_aus_konto(kk)))) or (
+        kat_allg in BEOBACHTEN and not kategorie_aus_konto(kk, ALLGEMEIN)))) or (
         p["quelle"] == "dok" and (beobachtet_konto(kk) or bool(p["vorschlag"])))
     if not relevant:
         return
-    passend = [g for g in gruppen if g["art"] == art_bedarf] if art_bedarf else \
-        [g for g in gruppen if kat_allg and g["art"] in KAT[kat_allg]["arten"]]
+    # Personen nie „von selbst“ als einzige passende Gruppe (dafür gibt es Beleg und Konto der Person)
+    ohne_personen = [g for g in gruppen if not ist_person(g)]
+    passend = [g for g in ohne_personen if g["art"] == art_bedarf] if art_bedarf else \
+        [g for g in ohne_personen if kat_allg and g["art"] in KAT[kat_allg]["arten"]]
     kat = kat_allg or (KATEGORIE_SONSTIGES if art_bedarf else None)
     if kat and len(passend) == 1 and (art_bedarf or kat not in ("anwalt", KATEGORIE_SONSTIGES)):
         p.update(gruppe=passend[0]["id"], kategorie=_kategorie_fuer(p, passend[0]["art"]) or kat,
@@ -1410,10 +1631,12 @@ def _wahl(p: dict[str, Any], aktion: str, werte: dict[str, Any], sp: dict[str, A
 # ---------------------------------------------------------------- für den peBs Assistent
 
 def gruppen_fuer_claude(sp: dict[str, Any]) -> dict[str, Any]:
-    """Gruppen und Kategorien für die Auswertung durch Claude (Feld „kosten“)."""
+    """Gruppen und Kategorien für die Auswertung durch Claude (Feld „kosten“) – bei Personen mit dem Namen der Person im
+    Haushalt (wie „fuer“ der Auswertung)."""
     gruppen = [g for g in sp["gruppen"] if not g.get("aus")]
     return {
         "gruppen": [{"id": g["id"], "name": g["name"], "art": ARTEN[g["art"]]["name"],
+                     **({"person": person_name(g)} if ist_person(g) else {}),
                      **({"stichwoerter": g["stichwoerter"]} if g.get("stichwoerter") else {}),
                      **({"notiz": g["notiz"]} if g.get("notiz") else {})} for g in gruppen],
         "kategorien": [{"id": k["id"], "name": k["name"], "fuer": [ARTEN[a]["name"] for a in k["arten"]]}

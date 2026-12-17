@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_kostenaufstellung"
 NAME = "peBs Kostenaufstellung"
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kostenaufstellung"
 
 SPEICHER_VERSION = 1
@@ -44,12 +44,17 @@ NACHLAUF_S = 45  # nach einem Signal einer Quelle so lange sammeln, dann neu les
 # Ab wann gezählt wird (Standard: 1. Januar des Vorjahrs)
 AB_STANDARD_JAHRE = 1
 
-# Arten von Gruppen
+# Arten von Gruppen (ab 1.3.0 auch Personen: was für eine Person ausgegeben wurde – Arzt, Kleidung, Mittagessen …)
 ARTEN: dict[str, dict[str, str]] = {
     "fahrzeug": {"name": "Fahrzeug", "icon": "mdi:car"},
     "haus": {"name": "Haus & Wohnen", "icon": "mdi:home-outline"},
     "sonstiges": {"name": "Sonstiges", "icon": "mdi:folder-outline"},
+    "person": {"name": "Person", "icon": "mdi:account-outline"},
 }
+ART_PERSON = "person"
+# Für die Kategorie eines Postens ohne Gruppe: alle Kategorien außer denen nur für Personen (so bleibt die Erkennung für
+# Fahrzeuge und Haus wie vor 1.3.0)
+ALLGEMEIN = "-person"
 
 # Kategorien (fest, die Reihenfolge zählt: die erste passende gewinnt). arten: für welche Gruppen; konto: Kategorien aus
 # peBs Kontoauszüge (Finanzguru), die dazu gehören (Schreibweise egal: „ä“ = „ae“); woerter: Stichwörter in Titel,
@@ -67,7 +72,7 @@ KATEGORIEN: list[dict[str, Any]] = [
     {"id": "kfz_steuer", "name": "Kfz-Steuer", "icon": "mdi:bank-outline", "arten": ["fahrzeug"], "konto": [],
      "woerter": ["kfz-steuer", "kfz steuer", "kraftfahrzeugsteuer", "hauptzollamt"], "jaehrlich": True},
     {"id": "versicherung", "name": "Versicherung", "icon": "mdi:shield-check-outline",
-     "arten": ["fahrzeug", "haus", "sonstiges"],
+     "arten": ["fahrzeug", "haus", "sonstiges", "person"],
      "konto": ["Versicherungen/KFZ-Versicherung", "Versicherungen/Wohngebaeudeversicherung"],
      "woerter": ["versicherung", "haftpflicht", "teilkasko", "vollkasko", "kasko", "police"], "jaehrlich": True},
     {"id": "reifen", "name": "Reifen & Radwechsel", "icon": "mdi:tire", "arten": ["fahrzeug"], "konto": [],
@@ -106,7 +111,8 @@ KATEGORIEN: list[dict[str, Any]] = [
      "konto": ["Wohnen/Grundsteuer", "Steuern & Abgaben/Gemeinde & Ämter"],
      "woerter": ["grundsteuer", "finanzamt", "steuerbescheid", "gemeindekasse", "stadtkasse", "abgabe", "gebühr"],
      "jaehrlich": True},
-    {"id": "anwalt", "name": "Anwalt & Recht", "icon": "mdi:scale-balance", "arten": ["fahrzeug", "haus", "sonstiges"],
+    {"id": "anwalt", "name": "Anwalt & Recht", "icon": "mdi:scale-balance",
+     "arten": ["fahrzeug", "haus", "sonstiges", "person"],
      "konto": [], "woerter": ["rechtsanwalt", "anwalt", "kanzlei", "gericht", "notar", "mahnbescheid"]},
     # ab 1.1.0 – Prämien vor dem Automobilclub („Club THG-Bonus“ ist eine Prämie)
     {"id": "praemie", "name": "Prämien & Förderung", "icon": "mdi:cash-plus", "arten": ["fahrzeug", "haus"],
@@ -118,9 +124,77 @@ KATEGORIEN: list[dict[str, Any]] = [
      "arten": ["fahrzeug"], "konto": [], "jaehrlich": True,
      "woerter": ["adac", "automobilclub", "auto club", "autoclub", "acv", "avd", "schutzbrief", "pannenhilfe",
                  "pannenschutz"]},
+    # ab 1.3.0 – Kategorien für Personen (Reihenfolge zählt: Zahnarzt vor Apotheke vor Arzt, Mittagessen vor Restaurant,
+    # Kleidung und Abos vor Shopping). konto_haupt: alle übrigen Unterkategorien dieser Hauptkategorie im Konto.
+    {"id": "zahnarzt", "name": "Zahnarzt", "icon": "mdi:tooth-outline", "arten": ["person"], "konto": [],
+     "woerter": ["zahnarzt", "*zahnarzt", "zahnärzt", "*zahnärzt", "zahnmedizin", "zahnklinik", "zahnreinigung",
+                 "zahnersatz", "zahnspange", "kieferorthopäd", "kieferchirurg", "dentallabor", "dental", "med. dent",
+                 "prophylaxe"]},
+    {"id": "apotheke", "name": "Apotheke & Medikamente", "icon": "mdi:pill", "arten": ["person"],
+     "konto": ["Gesundheit/Apotheke"],
+     "woerter": ["apotheke", "*apotheke", "medikament", "arznei", "zuzahlung", "rezeptgebühr", "docmorris", "medpex",
+                 "sanicare"]},
+    {"id": "arzt", "name": "Arzt & Gesundheit", "icon": "mdi:stethoscope", "arten": ["person"],
+     "konto": ["Gesundheit/Aerztliche Behandlung", "Gesundheit/Sonstige Gesundheitsausgaben"],
+     "konto_haupt": ["Gesundheit"],
+     "woerter": ["arzt", "ärzt", "*arztpraxis", "hausarzt", "facharzt", "kinderarzt", "augenarzt", "frauenarzt",
+                 "hautarzt", "hno", "praxis dr", "klinik", "klinikum", "krankenhaus", "labor", "radiolog", "orthopäd",
+                 "physiotherap", "krankengymnast", "ergotherap", "logopäd", "psychotherap", "heilprakt", "osteopath",
+                 "optiker", "fielmann", "brille", "kontaktlinse", "hörgerät", "hörakustik", "sanitätshaus", "goä",
+                 "privatärztlich"]},
+    {"id": "mittagessen", "name": "Mittagessen & Kantine", "icon": "mdi:silverware-fork-knife", "arten": ["person"],
+     "konto": ["Essen & Trinken/Mittagstisch"],
+     "woerter": ["kantine", "*kantine", "mensa", "betriebsrestaurant", "mittagstisch", "mittagessen", "mittagsmenü",
+                 "essensmarke", "essensgeld", "schulessen", "schulverpflegung", "cafeteria"]},
+    {"id": "essen_gehen", "name": "Restaurant & Lieferdienst", "icon": "mdi:food", "arten": ["person"],
+     "konto": ["Essen & Trinken/Restaurants", "Essen & Trinken/Lieferservice", "Freizeit/Essen gehen"],
+     "woerter": ["restaurant", "*restaurant", "ristorante", "trattoria", "pizzeria", "gaststätte", "gasthaus", "gasthof",
+                 "wirtshaus", "brauhaus", "biergarten", "imbiss", "*imbiss", "döner", "kebap", "kebab", "mcdonald",
+                 "burger king", "lieferando", "wolt", "uber eats", "steakhouse", "sushi", "bistro", "café", "cafe",
+                 "eiscafé"]},
+    {"id": "kleidung", "name": "Kleidung & Schuhe", "icon": "mdi:tshirt-crew-outline", "arten": ["person"],
+     "konto": ["Lifestyle/Bekleidung"],
+     "woerter": ["kleidung", "bekleidung", "*bekleidung", "schuhe", "*schuhe", "schuhhaus", "zalando", "about you",
+                 "h&m", "c&a", "primark", "zara", "deichmann", "peek & cloppenburg", "s.oliver", "esprit", "tk maxx",
+                 "snipes", "ernsting"]},
+    {"id": "koerperpflege", "name": "Drogerie & Friseur", "icon": "mdi:content-cut", "arten": ["person"],
+     "konto": ["Lifestyle/Friseur", "Drogerie/Koerperpflege", "Drogerie/Kosmetik"],
+     "woerter": ["friseur", "*friseur", "frisör", "coiffeur", "barbier", "barber", "kosmetik", "*kosmetik",
+                 "parfümerie", "douglas", "nagelstudio"]},
+    {"id": "abos", "name": "Handy & Abos", "icon": "mdi:cellphone", "arten": ["person"],
+     "konto": ["Lifestyle/Mobilfunk", "Lifestyle/Prime-Mitgliedschaft", "Lifestyle/Cloud-Dienste",
+               "Freizeit/Streaming & Medien", "Freizeit/Serien & Filme", "Freizeit/Musik & Podcasts",
+               "Freizeit/In-App-Kaeufe"],
+     "woerter": ["mobilfunk", "handyvertrag", "handyrechnung", "congstar", "telekom", "vodafone", "o2", "1&1",
+                 "aldi talk", "spotify", "netflix", "disney+", "disney plus", "dazn", "sky deutschland", "youtube premium",
+                 "audible", "icloud", "itunes", "apple.com", "google play", "amazon prime", "prime video",
+                 "kindle unlimited"]},
+    {"id": "shopping", "name": "Shopping & Online", "icon": "mdi:shopping-outline", "arten": ["person"],
+     "konto": ["Lifestyle/Shopping", "Shopping/Online & Handel", "Lifestyle/Elektrohandel", "Lifestyle/Geschenke"],
+     "woerter": ["amazon", "*amazon", "amzn", "ebay", "galaxus", "mediamarkt", "media markt", "saturn", "cyberport",
+                 "notebooksbilliger", "aliexpress", "temu", "shein", "onlineshop", "online-shop", "bestellung",
+                 "kaufbeleg", "kassenbon"]},
+    {"id": "freizeit", "name": "Freizeit & Sport", "icon": "mdi:run", "arten": ["person"],
+     "konto": ["Freizeit/Sport", "Freizeit/Mitgliedschaft", "Freizeit/Kino", "Freizeit/Veranstaltungen",
+               "Freizeit/Feste, Festivals, Konzerte", "Freizeit/Gaming", "Freizeit/Sonstige Freizeitausgaben"],
+     "konto_haupt": ["Hobbies", "Hobby"],
+     "woerter": ["fitness", "*fitness", "mcfit", "fitx", "sportverein", "turnverein", "tanzschule", "tanzkurs",
+                 "musikschule", "kino", "*kino", "cinema", "konzert", "eventim", "eintrittskarte", "ticketmaster",
+                 "kletterhalle", "golfclub", "tennis", "playstation", "nintendo", "steampowered", "xbox"]},
+    {"id": "bildung", "name": "Bildung & Schule", "icon": "mdi:school-outline", "arten": ["person"],
+     "konto": ["Lifestyle/Bildung", "Freizeit/Buecher & Zeitungen", "Kinder/Schule & Foerderung", "Kinder/Klassenkasse"],
+     "woerter": ["schule", "schulbuch", "schulgeld", "schulranzen", "klassenfahrt", "klassenkasse", "nachhilfe",
+                 "schulbedarf", "schulmaterial", "volkshochschule", "vhs", "fortbildung", "weiterbildung", "seminar", "studium", "hochschule",
+                 "universität", "buchhandlung", "bücher", "thalia", "hugendubel"]},
     {"id": "sonstiges", "name": "Sonstiges", "icon": "mdi:dots-horizontal-circle-outline",
-     "arten": ["fahrzeug", "haus", "sonstiges"], "konto": [], "woerter": []},
+     "arten": ["fahrzeug", "haus", "sonstiges", "person"], "konto": [], "woerter": []},
 ]
+# Kategorien nur für Personen (ab 1.3.0) – sie zählen nie für Fahrzeug, Haus oder Sonstiges
+PERSON_KATEGORIEN = tuple(k["id"] for k in KATEGORIEN if k["arten"] == ["person"])
+# Buchungen von Konten einer Person: bei diesen Hauptkategorien im Konto entscheidet der Text (Amazon, Zahnarzt …) –
+# bei allen anderen nur die Kategorie im Konto (Lebensmittel, Urlaub oder Wohnen auf der eigenen Karte sind meist für alle)
+PERSON_TEXT_HAUPT = ("Sonstiges", "*** zuordnen", "Lifestyle", "Shopping", "Gesundheit")
+MAX_KONTEN = 10  # Konten je Person
 KATEGORIE_SONSTIGES = "sonstiges"
 # Kategorien, deren Buchungen ohne Gruppe unter „Zu entscheiden“ kommen (Tanken und Laden nur vor dem Fahrtenbuch)
 BEOBACHTEN = ("benzin", "laden", "leasing", "kfz_steuer", "reifen", "tuev", "werkstatt", "pflege", "parken", "schaden",
@@ -137,8 +211,8 @@ KONTO_ALLGEMEIN = ("Mobilitaet/Auto", "Mobilitaet/Sonstiges Mobilitaet", "Finanz
 KENNZEICHEN_KATEGORIEN = ("versicherung", "kfz_steuer", "leasing", "tuev", "werkstatt", "reifen", "schaden",
                           "bussgeld")
 # Kategorien ohne „Standard“ (Verträge gehören zu genau einem Fahrzeug; Tanken und Laden regelt das Fahrtenbuch;
-# Anwaltskosten sind zu selten und zu verschieden)
-STANDARD_NICHT = ("leasing", "kfz_steuer", "versicherung", "benzin", "laden", "anwalt")
+# Anwaltskosten sind zu selten und zu verschieden; bei Personen entscheiden Beleg und Konto)
+STANDARD_NICHT = ("leasing", "kfz_steuer", "versicherung", "benzin", "laden", "anwalt") + PERSON_KATEGORIEN
 # Beleg und Buchung derselben Zahlung, die der Assistent nicht verbunden hat: gleicher Betrag, so viele Tage Abstand
 PAAR_TAGE = 14
 # Kategorien, die das Fahrtenbuch selbst zählt (seit es Daten hat): Buchungen dazu zählen dann nicht noch einmal

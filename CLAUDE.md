@@ -30,13 +30,25 @@
   Assistent ab 1.46.0 – ändert sich dort der Aufbau, hier mitziehen.
 - Ab 1.2.1: Meldungen nennen die Zahlung (`_zahlung_text`) und was im Eintrag offen bleibt (`_rest_text`); „Verworfen“
   nach dem Zeitpunkt des Ausschließens (`zuordnungen[key].zeit`, höchstens `VERWORFEN_MAX`).
+- Ab 1.3.0 Personen: Art `person` (`const.ART_PERSON`), Felder `person`, `konten_auto`, `konten`, `konto_kategorien`
+  (`gruppe_neu`); Kategorien nur für Personen (`const.PERSON_KATEGORIEN`, auch in `STANDARD_NICHT`; `konto_haupt` =
+  Hauptkategorie im Konto als Rückfall). `kategorien_fuer(None)` heißt jetzt alle, `ALLGEMEIN` alle außer denen nur für
+  Personen (so rechnet `_kategorie_fuer(p, None)` – Fahrzeug und Haus wie vor 1.3.0), `NUR_PERSON` nur die für
+  Personen. Zuordnen: Beleg mit `person`/`person_von` aus dem Assistenten (`_person_zuordnen`, Schritt 5b vor
+  Stichwort/Name; Claude-Person nur mit Kategorie für Personen, nie bei Fahrzeug-/Haus-Titel – `_titel_fahrzeug_haus`),
+  Buchung vom Konto einer Person (Schritt 6b, `person_konten`, `person_kategorie_buchung`); Personen nie in `passend`
+  (einzig/Standard/Knöpfe). `personen_anlegen` einmal (`sp["personen_v"]`), Haushalt = Personen in Home Assistant
+  (`Kern.haushalt`), Konten aus `pebs_kontoauszuege.daten` (Teil `konten`, `quellen.konten_holen`); von den Konten
+  der Personen liest `quellen.konto_holen` nur Buchungen mit Kategorie für Personen. Test: `tests/test_personen.py`
+  (erfundener Haushalt Anna, Ben, Mia).
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.
 
 ## Zusammenspiel mit anderen peBs-Integrationen (dort mitziehen, wenn sich etwas ändert)
 
-- **peBs Assistent** (ab 1.45.0): liest `pebs_assistent.kosten_belege` (Felder siehe `logik.kosten_beleg` dort); der Assistent holt `gruppen` für Claude (`kosten_gruppen`, Regeln `KOSTEN_ANLEITUNG` im Assistenten) und `zuordnungen` für den Chip in seiner Karte; „Zu entscheiden“ über `assistent_offen`/`assistent_entscheiden` (Felder `typ: "auswahl"` mit `optionen`). Signal `pebs_assistent_neu` → nur die Dokumente neu lesen.
+- **peBs Assistent** (ab 1.45.0): liest `pebs_assistent.kosten_belege` (Felder siehe `logik.kosten_beleg` dort; ab
+  Assistent 1.47.0 `person` und `person_von` hand|claude – „“ mit hand = „niemand Bestimmtes“); der Assistent holt `gruppen` für Claude (`kosten_gruppen`, Regeln `KOSTEN_ANLEITUNG` im Assistenten) und `zuordnungen` für den Chip in seiner Karte; „Zu entscheiden“ über `assistent_offen`/`assistent_entscheiden` (Felder `typ: "auswahl"` mit `optionen`). Signal `pebs_assistent_neu` → nur die Dokumente neu lesen.
 - **peBs Kontoauszüge**: `pebs_kontoauszuege.daten` (`kategorien_namen`) und `buchungen` (`kategorie`, `von`, `auswertung`, `ids`, `suche`, Seiten); Felder der Buchung wie `buchungen.kurz` dort (`belege` mit `quelle: pebs_assistent`). Signal `pebs_kontoauszuege_neu`, Ereignis `pebs_kontoauszuege_import`.
 - **Fahrtenbuch**: `fahrtenbuch.liste` (`namen` e/v, `seit`, `tankungen`, `uebersicht` mit `mg`/`astra` → hier `e`/`v`). Signal `fahrtenbuch_aktualisiert` (kommt oft – 4,5 Minuten gesammelt).
 - Karte: die Bausteine „Rückmeldung beim Speichern“, „Animierter Aktualisieren-Knopf“, „✕ zum Leeren“, „Markieren und kopieren“ und „Weitergeben“ sind dieselben wie in allen peBs-Karten (zuletzt aus peBs Kontoauszüge 1.24.0 übernommen) – Änderungen dort hierher mitziehen.

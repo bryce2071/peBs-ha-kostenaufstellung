@@ -197,9 +197,30 @@ class Http:
         self.pfade += pfade
 
 
+class Zustand:
+    def __init__(self, entity_id: str, state: str = "", attributes: dict[str, Any] | None = None) -> None:
+        self.entity_id = entity_id
+        self.state = state
+        self.attributes = attributes or {}
+
+
+class Zustaende:
+    """hass.states – nur, was die Integration braucht (Personen im Haushalt)."""
+
+    def __init__(self) -> None:
+        self.liste: list[Zustand] = []
+
+    def setzen(self, entity_id: str, state: str = "", attributes: dict[str, Any] | None = None) -> None:
+        self.liste = [z for z in self.liste if z.entity_id != entity_id] + [Zustand(entity_id, state, attributes)]
+
+    def async_all(self, domain: str | None = None) -> list[Zustand]:
+        return [z for z in self.liste if not domain or z.entity_id.startswith(f"{domain}.")]
+
+
 class FakeHass:
     def __init__(self) -> None:
         self.services = Dienste(self)
+        self.states = Zustaende()
         self.bus = Bus()
         self.data: dict[str, Any] = {}
         self.config_entries = Eintraege()

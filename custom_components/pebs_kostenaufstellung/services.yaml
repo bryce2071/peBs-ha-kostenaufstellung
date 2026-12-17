@@ -101,6 +101,7 @@ gruppe:
             - fahrzeug
             - haus
             - sonstiges
+            - person
     icon:
       example: "mdi:car"
       selector:
@@ -118,6 +119,21 @@ gruppe:
     notiz:
       selector:
         text:
+    person:
+      example: "Anna"
+      selector:
+        text:
+    konten_auto:
+      selector:
+        boolean:
+    konten:
+      example: "PayPal Anna; Kreditkarte Anna"
+      selector:
+        text:
+    konto_kategorien:
+      example: '["arzt", "zahnarzt", "mittagessen"]'
+      selector:
+        object:
     aus:
       selector:
         boolean:

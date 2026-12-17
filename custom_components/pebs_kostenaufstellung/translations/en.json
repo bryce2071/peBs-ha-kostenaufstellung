@@ -127,7 +127,7 @@
         },
         "art": {
           "name": "Kind",
-          "description": "fahrzeug, haus or sonstiges"
+          "description": "fahrzeug, haus, sonstiges or person"
         },
         "icon": {
           "name": "Icon",
@@ -148,6 +148,22 @@
         "notiz": {
           "name": "Note",
           "description": "Free text"
+        },
+        "person": {
+          "name": "Household member",
+          "description": "For kind person: name as in Home Assistant"
+        },
+        "konten_auto": {
+          "name": "Accounts automatically",
+          "description": "For kind person: accounts with only this person's name (default on)"
+        },
+        "konten": {
+          "name": "Accounts of the person",
+          "description": "For kind person with automatic accounts off: names as in peBs Kontoauszüge, separated by semicolons"
+        },
+        "konto_kategorien": {
+          "name": "Categories from the accounts",
+          "description": "For kind person: list of categories counted from the accounts (omitted = all for persons)"
         },
         "aus": {
           "name": "Hidden",

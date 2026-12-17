@@ -64,7 +64,7 @@ class Kern:
         self.entry = entry
         self.store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
         self.sp: dict[str, Any] = {}
-        self.q: dict[str, Any] = {"konto": [], "dokumente": [], "fahrtenbuch": {}}
+        self.q: dict[str, Any] = {"konto": [], "dokumente": [], "fahrtenbuch": {}, "konten": [], "haushalt": []}
         self.stand: dict[str, Any] = {"zeit": None, "laeuft": False, "fehler": [], "quellen": {}}
         self.posten: list[dict[str, Any]] = []
         self.statistik: dict[str, Any] = {}
@@ -142,6 +142,14 @@ class Kern:
                     self.sp["gruppen"] = logik.gruppen_start((self.q.get("fahrtenbuch") or {}).get("namen"))
                 self.sp["gestartet"] = True
                 self._speichern()
+            self.q["haushalt"] = self.haushalt()
+            if not self.sp.get("personen_v") and self.q["haushalt"]:
+                # ab 1.3.0 einmal: je Person im Haushalt eine Gruppe (später nur noch von Hand – Zahnrad › „+ Person“)
+                angelegt = logik.personen_anlegen(self.sp, self.q["haushalt"])
+                self.sp["personen_v"] = 1
+                self._speichern()
+                if angelegt:
+                    _LOGGER.info("%s: Gruppen für Personen angelegt: %s", NAME, ", ".join(angelegt))
             if "dok" in teile:
                 try:
                     dok = await quellen.dokumente_holen(self.hass, ab)
@@ -152,17 +160,23 @@ class Kern:
                 except quellen.QuelleFehler as err:
                     fehler.append(str(err))
             try:
+                if "konto" in teile:
+                    konten = await quellen.konten_holen(self.hass)
+                    if konten is not None:
+                        self.q["konten"] = konten
                 ids = [str(b) for d in self.q["dokumente"] for b in d.get("buchungen") or []]
                 woerter = [w for g in self.sp["gruppen"] if not g.get("aus") for w in g.get("stichwoerter") or []]
+                person_konten = list(logik.person_konten(self.sp, self._kontonamen(), self.q["haushalt"]))
                 # ohne neue Buchungen nur die Buchungen nachholen, die neue Belege bezahlt haben
                 ko = await quellen.konto_holen(self.hass, self.sp["gruppen"], ab, ids, woerter,
-                                               None if "konto" in teile else self.q["konto"])
+                                               None if "konto" in teile else self.q["konto"], person_konten)
                 if ko.get("da"):
                     self.q["konto"] = ko["buchungen"]
                 stand["konto"] = {**(stand.get("konto") or {}), "da": bool(ko.get("da")),
                                   "buchungen": len(ko.get("buchungen") or [])}
                 if "konto" in teile:
                     stand["konto"]["kategorien"] = len(ko.get("kategorien") or [])
+                    stand["konto"]["personen_konten"] = len(person_konten)
             except quellen.QuelleFehler as err:
                 fehler.append(str(err))
             await self._rechnen()
@@ -172,6 +186,18 @@ class Kern:
                 _LOGGER.warning("%s: %s", NAME, "; ".join(fehler))
         async_dispatcher_send(self.hass, SIGNAL_NEU)
         return {"ok": not fehler, "fehler": "; ".join(fehler), **self._kurz()}
+
+    def haushalt(self) -> list[str]:
+        """Personen im Haushalt: die Personen in Home Assistant (Anzeigename), wie im peBs Assistent."""
+        namen: list[str] = []
+        for zustand in self.hass.states.async_all("person"):
+            name = str(zustand.attributes.get("friendly_name") or zustand.entity_id.split(".", 1)[-1]).strip()
+            if name and name not in namen:
+                namen.append(name)
+        return sorted(namen)
+
+    def _kontonamen(self) -> list[str]:
+        return [k["name"] for k in self.q.get("konten") or [] if k.get("name")]
 
     def _kurz(self) -> dict[str, Any]:
         zaehl: dict[str, int] = {}
@@ -184,7 +210,8 @@ class Kern:
         """Posten bauen, zuordnen, auswerten (reine Logik auf einer Kopie – läuft im Hintergrund-Thread)."""
         fb = q.get("fahrtenbuch") or {}
         posten = logik.posten_bauen(q, sp, heute)
-        logik.zuordnen(posten, sp, fb.get("seit") or "")
+        konten = [k["name"] for k in q.get("konten") or [] if k.get("name")]
+        logik.zuordnen(posten, sp, fb.get("seit") or "", logik.person_konten(sp, konten, q.get("haushalt") or []))
         logik.jahresbeitrag_erkennen(posten)
         posten.sort(key=lambda p: (p["datum"], p["key"]), reverse=True)
         statistik = logik.auswerten(posten, [g for g in sp["gruppen"] if not g.get("aus")], fb, heute,
@@ -216,10 +243,17 @@ class Kern:
         felder = ("key", "quelle", "datum", "betrag", "titel", "unter", "gruppe", "kategorie", "von", "status",
                   "grund", "notiz", "dok", "paperless_id", "buchungen", "bezahlt", "km", "kat_konto", "vertrag_name",
                   "zeitraum", "jahr", "aufgaben", "betrag_info", "status_zahlung", "name", "monat_fest", "vorschlag",
-                  "kennzeichen", "zweck", "gegenpartei", "umsatzart", "konto_notiz", "bestellung", "google", "belege")
+                  "kennzeichen", "zweck", "gegenpartei", "umsatzart", "konto_notiz", "bestellung", "google", "belege",
+                  "konto", "person", "person_von")
+        haushalt = self.q.get("haushalt") or self.haushalt()
+        kontonamen = self._kontonamen()
         return {
             "version": VERSION, "heute": heute.isoformat(), "stand": self.stand,
-            "gruppen": self.sp["gruppen"],
+            # bei Personen dazu die Konten, die gerade zählen (automatisch oder von Hand gewählt)
+            "gruppen": [{**g, "konten_aktiv": logik.konten_der_person(g, kontonamen, haushalt)} if logik.ist_person(g)
+                        else g for g in self.sp["gruppen"]],
+            "haushalt": haushalt,
+            "konten": [{"name": k["name"], "typ": k.get("typ") or ""} for k in self.q.get("konten") or []],
             "arten": [{"id": k, **v} for k, v in ARTEN.items()],
             "kategorien": [{k: x[k] for k in ("id", "name", "icon", "arten")} | {"jaehrlich": bool(x.get("jaehrlich")),
                            "standard": x["id"] not in STANDARD_NICHT} for x in KATEGORIEN],
@@ -321,7 +355,9 @@ class Kern:
                 erg = {"ok": False, "fehler": str(err)}
             if erg.get("ok"):
                 await self._nach_aenderung()
-                if d.get("stichwoerter") is not None or d.get("konto") is not None:
+                # was gelesen wird, hängt an Stichwörtern, Kategorien und (ab 1.3.0) den Konten der Personen
+                if any(d.get(x) is not None for x in ("stichwoerter", "konto", "konten", "konten_auto", "person", "art")) \
+                        or d.get("loeschen") or not d.get("id"):
                     self.hass.async_create_task(self.aktualisieren("gruppe"))
             return erg
         if name == "regel":

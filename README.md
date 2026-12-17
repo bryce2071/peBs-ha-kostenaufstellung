@@ -1,7 +1,8 @@
 # peBs Kostenaufstellung
 
-Home-Assistant-Integration: alle Ausgaben je **Gruppe** (Fahrzeug, Haus, Rechtsstreit …) und **Kategorie** (Benzin,
-Laden, Leasing, Versicherung, Kfz-Steuer, Werkstatt, Reifen, TÜV, Handwerker …) – gesammelt aus den anderen
+Home-Assistant-Integration: alle Ausgaben je **Gruppe** (Fahrzeug, Haus, Rechtsstreit, ab 1.3.0 auch **Personen** …)
+und **Kategorie** (Benzin, Laden, Leasing, Versicherung, Kfz-Steuer, Werkstatt, Reifen, TÜV, Handwerker; bei Personen
+Arzt & Gesundheit, Zahnarzt, Apotheke, Mittagessen, Restaurant, Kleidung, Shopping …) – gesammelt aus den anderen
 peBs-Integrationen, mit Summen, Ø pro Monat und Jahr, Diagrammen je Monat und bei Fahrzeugen den Kosten je km.
 
 ## Woher die Posten kommen
@@ -26,6 +27,29 @@ Die Integration **liest nur** – in den anderen Integrationen ändert sie nicht
 - Schreiben zu Verträgen, deren Zahlungen als Abbuchungen kommen (Beitragsrechnung mit Lastschrift, Kfz-Steuerbescheid,
   Leasingvertrag), markiert Claude mit `nur_info` – sie stehen ohne Betrag unter „Was gemacht wurde“.
 
+## Personen (ab 1.3.0)
+
+Eine Gruppe der Art **Person** sammelt, was für eine Person im Haushalt ausgegeben wurde. Beim ersten Lesen mit 1.3.0
+legt die Integration je Person in Home Assistant eine Gruppe an (danach nur noch von Hand: Zahnrad › Knopf mit dem
+Namen). Dorthin kommen:
+
+- **Belege „für“ die Person** aus dem peBs Assistent (ab 1.47.0: Feld `person`, von Claude erkannt oder im Dokument von
+  Hand gewählt) – von Claude erkannt nur mit einer **Kategorie für Personen** (Zahnarzt, Arzt & Gesundheit, Apotheke &
+  Medikamente, Mittagessen & Kantine, Restaurant & Lieferdienst, Kleidung & Schuhe, Drogerie & Friseur, Handy & Abos,
+  Shopping & Online, Freizeit & Sport, Bildung & Schule), damit an sie adressierte Haushaltsrechnungen draußen bleiben;
+  sagt der Titel Fahrzeug oder Haus (Werkstatt, Handwerker …), nie. Von Hand gewählt gilt immer (sonst „Sonstiges“).
+  Claude kann Belege auch direkt einer Personen-Gruppe zuordnen (Feld `kosten`); eine im Assistenten von Hand geänderte
+  Person geht vor.
+- **Buchungen ihrer eigenen Konten**: automatisch die Konten, in deren Namen nur diese Person aus dem Haushalt steht
+  („PayPal Anna“ ja, „Giro Anna Ben“ nein), oder von Hand gewählte (`konten_auto`, `konten`). Es zählen nur
+  Buchungen mit einer Kategorie für Personen – aus der Kategorie im Konto (genau oder über die Hauptkategorie, z. B.
+  „Gesundheit/…“), bei unklaren Hauptkategorien (Sonstiges, Lifestyle, Shopping) aus dem Text. Lebensmittel, Urlaub,
+  Wohnen oder Tanken auf der eigenen Karte gelten allen und zählen nicht. Welche Kategorien von den Konten zählen,
+  ist je Person wählbar (`konto_kategorien`, ohne = alle).
+
+Personen-Gruppen werden nie „von selbst“ als einzige passende Gruppe, als Knopf unter „Zu entscheiden“ oder als
+Standard einer Kategorie genommen; Fahrzeug und Haus ordnen sich mit Personen-Gruppen genauso zu wie ohne.
+
 ## Zuordnung
 
 Reihenfolge – das Erste, was passt, gilt:
@@ -35,11 +59,13 @@ Reihenfolge – das Erste, was passt, gilt:
 3. **Claude** bei der Auswertung im Assistenten (`kosten: {gruppe, kategorie, was, km_stand, zeitraum, betrag, nur_info}`
    bzw. `{keine: true}`)
 4. **Regeln** (Vertrag aus peBs Kontoauszüge, Name des Empfängers, Text)
-5. **Stichwörter** der Gruppe – ein **Kennzeichen** passt in jeder Schreibweise („AB-CD 123“ = „AB CD 1 23“) –, der
+5. ab 1.3.0: **Beleg für eine Person** (siehe oben) – vor den Namen der Gruppen („Rechnung Hausarzt“ ist nicht „Haus“)
+6. **Stichwörter** der Gruppe – ein **Kennzeichen** passt in jeder Schreibweise („AB-CD 123“ = „AB CD 1 23“) –, der
    **Name** der Gruppe (im Beleg; bei Buchungen rund ums Auto auch kurze Namen als eigenes Wort, z. B. „Leasing XY“ in
    Empfänger, Vertrag oder Verwendungszweck), **Kategorien aus dem Konto**, die eine Gruppe für sich beansprucht
-6. die **einzige passende Gruppe** (z. B. Handwerker → Haus, wenn es nur ein Haus gibt)
-7. der **Standard der Kategorie** (ab 1.1.0, Zahnrad › „Wenn die Gruppe nicht erkennbar ist“): z. B. Parken & Maut →
+7. ab 1.3.0: **Buchung vom Konto einer Person** (siehe oben)
+8. die **einzige passende Gruppe** (z. B. Handwerker → Haus, wenn es nur ein Haus gibt)
+9. der **Standard der Kategorie** (ab 1.1.0, Zahnrad › „Wenn die Gruppe nicht erkennbar ist“): z. B. Parken & Maut →
    ein Auto. Nicht für Verträge (Leasing, Versicherung, Kfz-Steuer), Tanken/Laden und Anwaltskosten.
 
 Die **Kategorie** kommt aus der Kategorie im Konto; bei Sammel-Kategorien („Mobilität/Auto“, „Sonstige Mobilität“,
@@ -67,7 +93,7 @@ Ausschließens.
 ```yaml
 type: custom:pebs-kostenaufstellung-karte
 titel: Kostenaufstellung   # optional
-arten: [fahrzeug]          # optional: nur Fahrzeuge (z. B. im Dashboard der Autos) – fahrzeug, haus, sonstiges
+arten: [fahrzeug]          # optional: nur Fahrzeuge (z. B. im Dashboard der Autos) – fahrzeug, haus, sonstiges, person
 gruppen: [Kombi]           # optional: nur diese Gruppen
 ansicht: gruppen           # optional: gruppen oder kategorien
 ```
@@ -77,8 +103,10 @@ ansicht: gruppen           # optional: gruppen oder kategorien
   Vergleich (€/km)
 - je Gruppe aufklappbar: Kennzahlen, Säulen je Monat nach Kategorie, Kategorien mit Summe → Posten (Quelle, Zuordnung,
   Notiz, Links zum Beleg im Assistenten und in die Kontoauszüge), **Was gemacht wurde** (Chronik)
-- Zahnrad: Startdatum, Gruppen (anlegen, ändern, Reihenfolge, ausblenden, löschen), **Wenn die Gruppe nicht erkennbar
-  ist** (Standard je Kategorie – nur bei mehreren Gruppen einer Art), Regeln, Stand der Quellen
+- Zahnrad: Startdatum, Gruppen (anlegen, ändern, Reihenfolge, ausblenden, löschen; je Person im Haushalt ohne Gruppe ein
+  Knopf mit ihrem Namen), **Wenn die Gruppe nicht erkennbar ist** (Standard je Kategorie – nur bei mehreren Gruppen
+  einer Art, nicht für Personen), Regeln, Stand der Quellen
+- Gruppe einer Person: Person im Haushalt, Konten (automatisch oder gewählt), welche Kategorien von dort zählen
 - Formular „Zuordnen“: auf Wunsch Regel (Vertrag, Empfänger), **Kennzeichen merken**, **Standard der Kategorie**
 - Sprung aus anderen Karten: `window.pebsKosten.oeffnen(hass, { dokument | key | gruppe })` bzw.
   `?pebs_kosten=<Posten>` / `?pebs_kosten_gruppe=<Gruppe>`
@@ -87,11 +115,11 @@ ansicht: gruppen           # optional: gruppen oder kategorien
 
 | Dienst | Zweck |
 |---|---|
-| `daten` | alles für die Karte (nur Antwort) |
+| `daten` | alles für die Karte (nur Antwort; ab 1.3.0 mit `haushalt`, `konten` und je Person `konten_aktiv`) |
 | `aktualisieren` | Quellen jetzt neu lesen |
 | `zuordnen` | `key`/`keys`, `gruppe`, `kategorie` – oder `aus`, `zurueck`; mit `regel` (vertrag, name, text) für alle passenden; `kennzeichen` (merken), `standard` (Standard der Kategorie) |
 | `eintrag` | eigener Eintrag: `datum`, `gruppe`, `kategorie`, `was`, `betrag` (leer = Chronik), `km`, `notiz`, `jahr`; `id` + `loeschen` |
-| `gruppe` | Gruppe anlegen/ändern (`name`, `art`, `icon`, `fahrtenbuch` e/v, `stichwoerter`, `konto`, `notiz`, `aus`, `nach`) oder `loeschen` |
+| `gruppe` | Gruppe anlegen/ändern (`name`, `art`, `icon`, `fahrtenbuch` e/v, `stichwoerter`, `konto`, `notiz`, `aus`, `nach`; bei `art: person` auch `person`, `konten_auto`, `konten`, `konto_kategorien`) oder `loeschen` |
 | `regel` | Regel löschen (`id`, `loeschen`) |
 | `notiz` | Notiz an einem Posten (`key`, `text`) |
 | `einstellungen` | `ab` (Startdatum) oder `standard` ({Kategorie: Gruppe}, leer = selbst entscheiden) |
@@ -106,6 +134,7 @@ Attributen.
 
 Marketplace (HACS) → Benutzerdefiniertes Repository `https://github.com/bryce2071/peBs-ha-kostenaufstellung`
 (Integration) → herunterladen → Home Assistant neu starten → Einstellungen › Geräte & Dienste › Integration hinzufügen ›
-„peBs Kostenaufstellung“. Beim ersten Lesen legt sie die Fahrzeuge aus dem Fahrtenbuch und „Haus“ als Gruppen an.
+„peBs Kostenaufstellung“. Beim ersten Lesen legt sie die Fahrzeuge aus dem Fahrtenbuch und „Haus“ als Gruppen an,
+ab 1.3.0 dazu je Person in Home Assistant eine Gruppe.
 
 Lizenz: MIT

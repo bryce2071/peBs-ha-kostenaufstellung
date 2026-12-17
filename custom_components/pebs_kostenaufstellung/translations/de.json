@@ -127,7 +127,7 @@
         },
         "art": {
           "name": "Art",
-          "description": "fahrzeug, haus oder sonstiges"
+          "description": "fahrzeug, haus, sonstiges oder person"
         },
         "icon": {
           "name": "Symbol",
@@ -148,6 +148,22 @@
         "notiz": {
           "name": "Notiz",
           "description": "Freier Text"
+        },
+        "person": {
+          "name": "Person im Haushalt",
+          "description": "Bei Art person: Name wie in Home Assistant (Belege „für“ diese Person kommen hierher)"
+        },
+        "konten_auto": {
+          "name": "Konten automatisch",
+          "description": "Bei Art person: Konten mit nur dem Namen dieser Person (Standard: an)"
+        },
+        "konten": {
+          "name": "Konten der Person",
+          "description": "Bei Art person und Konten automatisch aus: Namen wie in peBs Kontoauszüge, mit Semikolon getrennt"
+        },
+        "konto_kategorien": {
+          "name": "Kategorien aus den Konten",
+          "description": "Bei Art person: Liste der Kategorien, die von ihren Konten zählen (leer gelassen = alle für Personen)"
         },
         "aus": {
           "name": "Ausgeblendet",

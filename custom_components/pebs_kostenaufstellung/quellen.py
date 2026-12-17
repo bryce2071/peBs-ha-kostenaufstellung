@@ -1,8 +1,9 @@
 """Daten aus den anderen peBs-Integrationen holen – nur lesend, über ihre Dienste (mit return_response).
 
 - peBs Kontoauszüge: ``pebs_kontoauszuege.buchungen`` je Kategorie (seit „ab“, nur was in die Auswertung zählt –
-  ohne Umbuchungen), dazu die Buchungen, die der Assistent Belegen zugeordnet hat, und Treffer für die Stichwörter
-  der Gruppen (z. B. Kennzeichen).
+  ohne Umbuchungen), dazu die Buchungen, die der Assistent Belegen zugeordnet hat, Treffer für die Stichwörter
+  der Gruppen (z. B. Kennzeichen) und ab 1.3.0 die Buchungen der Konten von Personen (nur mit einer Kategorie für
+  Personen); die Namen der Konten aus ``pebs_kontoauszuege.daten`` (Teil „konten“).
 - peBs Assistent (ab 1.45.0): ``pebs_assistent.kosten_belege`` – ausgewertete Dokumente mit Betrag bzw. Feld „kosten“.
 - Fahrtenbuch: ``fahrtenbuch.liste`` – Namen der Fahrzeuge, Tankungen, je Monat km und Ladekosten.
 Fehlt eine Integration, bleibt ihr Teil leer; die anderen laufen weiter.
@@ -50,9 +51,20 @@ async def _dienst(hass: HomeAssistant, domain: str, dienst: str, daten: dict[str
     return antwort if isinstance(antwort, dict) else {}
 
 
+async def konten_holen(hass: HomeAssistant) -> list[dict[str, Any]] | None:
+    """Namen und Art der Konten in peBs Kontoauszüge – None, wenn es die Integration (noch) nicht gibt."""
+    if not hass.services.has_service(KONTO_DOMAIN, "daten"):
+        return None
+    r = await _dienst(hass, KONTO_DOMAIN, "daten", {"teile": ["konten"]}) or {}
+    return [{"name": str(k.get("name")), "typ": str(k.get("typ") or ""), "anzahl": int(k.get("anzahl") or 0)}
+            for k in r.get("konten") or [] if isinstance(k, dict) and k.get("name")]
+
+
 async def konto_holen(hass: HomeAssistant, gruppen: list[dict[str, Any]], ab: str, ids: list[str],
-                      stichwoerter: list[str], vorhanden: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Buchungen der Kategorien, die zu Gruppen passen können, dazu bestimmte Buchungen (ids) und Stichwort-Treffer.
+                      stichwoerter: list[str], vorhanden: list[dict[str, Any]] | None = None,
+                      person_konten: list[str] | None = None) -> dict[str, Any]:
+    """Buchungen der Kategorien, die zu Gruppen passen können, dazu bestimmte Buchungen (ids), Stichwort-Treffer und die
+    Buchungen der Konten von Personen (nur die mit einer Kategorie für Personen – Lebensmittel & Co. bleiben draußen).
     Mit vorhanden (schon gelesene Buchungen) werden nur die fehlenden ids nachgeholt."""
     if not hass.services.has_service(KONTO_DOMAIN, KONTO_DIENST):
         return {"da": False, "buchungen": []}
@@ -64,12 +76,12 @@ async def konto_holen(hass: HomeAssistant, gruppen: list[dict[str, Any]], ab: st
         gewuenscht = set(logik.konto_kategorien_gewuenscht(gruppen))
         kategorien = [n for n in namen if logik.kat_norm(n) in gewuenscht]
 
-    async def seiten(filter_: dict[str, Any], maximal: int = KONTO_SEITEN_MAX) -> None:
+    async def seiten(filter_: dict[str, Any], maximal: int = KONTO_SEITEN_MAX, nur: Any = None) -> None:
         for seite in range(1, maximal + 1):
             r = await _dienst(hass, KONTO_DOMAIN, KONTO_DIENST,
                               {**filter_, "pro_seite": KONTO_SEITE, "seite": seite}) or {}
             for b in r.get("buchungen") or []:
-                if isinstance(b, dict) and b.get("id"):
+                if isinstance(b, dict) and b.get("id") and (nur is None or nur(b)):
                     buchungen[str(b["id"])] = b
             if seite >= int(r.get("seiten") or 1):
                 break
@@ -83,6 +95,9 @@ async def konto_holen(hass: HomeAssistant, gruppen: list[dict[str, Any]], ab: st
         for wort in stichwoerter[:20]:
             if len(logik.norm(wort.lstrip("*"))) >= 3:
                 await seiten({"suche": wort.lstrip("*"), "von": ab, "auswertung": True}, 2)
+        for konto in list(dict.fromkeys(person_konten or []))[:20]:
+            await seiten({"konto": konto, "von": ab, "auswertung": True},
+                         nur=lambda b: bool(logik.person_kategorie_buchung(b)))
     return {"da": True, "buchungen": list(buchungen.values()), "kategorien": kategorien}
 
 

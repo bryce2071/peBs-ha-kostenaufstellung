@@ -3,7 +3,7 @@
  *
  * type: custom:pebs-kostenaufstellung-karte
  * titel: Kostenaufstellung      # optional
- * arten: [fahrzeug]             # optional: nur Gruppen dieser Arten (fahrzeug, haus, sonstiges) – z. B. im Dashboard der Autos
+ * arten: [fahrzeug]             # optional: nur Gruppen dieser Arten (fahrzeug, haus, sonstiges, person) – z. B. im Dashboard der Autos
  * gruppen: [Kombi, Stromer]     # optional: nur diese Gruppen (Name oder Kennung)
  * ansicht: gruppen              # optional: Start-Ansicht (gruppen, kategorien)
  *
@@ -14,7 +14,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.2.1";
+  const VERSION = "1.3.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -265,6 +265,11 @@
     .feld label > span { display:block; margin-bottom:2px; }
     .feld .breit { grid-column:1 / -1; }
     label.haken { display:flex; gap:6px; align-items:center; font-size:.84rem; margin:6px 0; cursor:pointer; }
+    label.haken ha-icon { --mdc-icon-size:16px; color:var(--secondary-text-color); }
+    .wahl-liste { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(190px, 100%), 1fr)); gap:0 10px; margin:2px 0 4px; }
+    .wahl-liste label.haken { margin:3px 0; }
+    .person-info { display:flex; gap:8px; align-items:flex-start; font-size:.82rem; color:var(--secondary-text-color); margin:2px 0 8px; }
+    .person-info ha-icon { --mdc-icon-size:18px; flex:none; }
     .hinweis { border-left:4px solid var(--primary-color); padding:8px 10px; margin:8px 0; border-radius:8px; background:var(--secondary-background-color, rgba(127,127,127,.06)); font-size:.86rem; display:flex; gap:8px; align-items:flex-start; }
     .hinweis > ha-icon { --mdc-icon-size:20px; color:var(--primary-color); flex:none; margin-top:1px; }
     .hinweis.offen { border-color:#f47230; }
@@ -2325,6 +2330,13 @@
 
     _aenderung(e) {
       const el = e.target;
+      if (el.dataset.fl && this._form) {
+        // Liste im Formular (Konten bzw. Kategorien einer Person): Häkchen an = in der Liste
+        const liste = new Set(this._form.werte[el.dataset.fl] || []);
+        if (el.checked) liste.add(el.value); else liste.delete(el.value);
+        this._form.werte[el.dataset.fl] = [...liste];
+        return;
+      }
       if (el.dataset.f && this._form) {
         this._form.werte[el.dataset.f] = el.type === "checkbox" ? el.checked : el.value;
         if (el.dataset.neu) this._darstellen(); // z. B. andere Gruppe → andere Kategorien
@@ -2670,6 +2682,7 @@
       const reihe = Object.entries(kats).sort((a, b) => b[1] - a[1]);
       const max = Math.max(1, ...reihe.map(([, v]) => Math.abs(v)));
       const teile = [];
+      if (g.art === "person") teile.push(this._personInfoHtml(g));
       if (s) {
         teile.push(`<div class="kpis">
           <div class="kpi"><div class="l">Summe ${esc(per.text)}</div><div class="w">${eur(s.summe)}</div><div class="s">${s.anzahl} Posten${s.erstattungen ? ` · ${eur(s.erstattungen)} erstattet` : ""}</div></div>
@@ -2960,18 +2973,69 @@
       const fbNamen = fb.namen || {};
       return `<div class="form"><h4><ha-icon icon="mdi:folder-edit-outline"></ha-icon>${neu ? "Neue Gruppe" : "Gruppe bearbeiten"}</h4>
         <div class="feld">
-          <label><span>Name</span><input type="text" data-f="name" maxlength="40" value="${esc(w.name || "")}" placeholder="z. B. Kombi, Haus, Rechtsstreit"></label>
-          <label><span>Art</span><select data-f="art" data-neu="1">${Object.entries({ fahrzeug: "Fahrzeug", haus: "Haus & Wohnen", sonstiges: "Sonstiges" }).map(([k, t]) => `<option value="${k}" ${w.art === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+          <label><span>Name</span><input type="text" data-f="name" maxlength="40" value="${esc(w.name || "")}" placeholder="z. B. Kombi, Haus, Rechtsstreit, Anna"></label>
+          <label><span>Art</span><select data-f="art" data-neu="1">${Object.entries({ fahrzeug: "Fahrzeug", haus: "Haus & Wohnen", sonstiges: "Sonstiges", person: "Person" }).map(([k, t]) => `<option value="${k}" ${w.art === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
           <label><span>Symbol (mdi:…)</span><input type="text" data-f="icon" value="${esc(w.icon || "")}" placeholder="mdi:car"></label>
           ${w.art === "fahrzeug" && fb.da ? `<label><span>Fahrzeug im Fahrtenbuch</span><select data-f="fahrtenbuch"><option value="">keins</option><option value="v" ${w.fahrtenbuch === "v" ? "selected" : ""}>${esc(fbNamen.v || "Verbrenner")} (Tankungen)</option><option value="e" ${w.fahrtenbuch === "e" ? "selected" : ""}>${esc(fbNamen.e || "E-Auto")} (Laden)</option></select></label>` : ""}
           <label class="breit"><span>Stichwörter (Komma) – z. B. Kennzeichen, Vertragsnummer; Posten mit diesem Text gehören hierher</span><input type="text" data-f="stichwoerter" value="${esc(w.stichwoerter || "")}"></label>
-          <label class="breit"><span>Kategorien aus dem Konto, die immer hierher gehören (Komma, wie in peBs Kontoauszüge)</span><input type="text" data-f="konto" value="${esc(w.konto || "")}" placeholder="z. B. Mobilitaet/KFZ Finanzierung, Leasing"></label>
+          <label class="breit"><span>Kategorien aus dem Konto, die immer hierher gehören (Komma, wie in peBs Kontoauszüge)</span><input type="text" data-f="konto" value="${esc(w.konto || "")}" placeholder="${w.art === "person" ? "meist leer – von allen Konten, auch gemeinsamen" : "z. B. Mobilitaet/KFZ Finanzierung, Leasing"}"></label>
           <label class="breit"><span>Notiz (Claude sieht sie bei der Zuordnung)</span><input type="text" data-f="notiz" maxlength="300" value="${esc(w.notiz || "")}"></label>
         </div>
+        ${w.art === "person" ? this._personFormHtml(w) : ""}
         ${neu ? "" : `<label class="haken"><input type="checkbox" data-f="aus" ${w.aus ? "checked" : ""}>Ausblenden (z. B. verkauftes Auto) – bleibt gespeichert</label>`}
         <div class="knoepfe"><button class="k haupt" data-aktion="gruppeSpeichern"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button>
           ${neu ? "" : `<button class="k rot" data-aktion="gruppeLoeschen">${this._bestaetigen === `g:${this._form.key}` ? "Wirklich löschen? Zuordnungen gehen mit" : `<ha-icon icon="mdi:delete-outline"></ha-icon>Löschen`}</button>`}
           <button class="k" data-aktion="formZu">Abbrechen</button></div></div>`;
+    }
+
+    // ------------------------------------------------------------------ Personen (ab 1.3.0)
+    _personKategorien() {
+      return (this._d?.kategorien || []).filter((k) => (k.arten || []).length === 1 && k.arten[0] === "person");
+    }
+
+    _haushalt() {
+      return this._d?.haushalt || [];
+    }
+
+    // Wie die Integration: Konten, in deren Namen nur diese Person aus dem Haushalt steht (nicht Gemeinschaftskonten)
+    _kontenAuto(name) {
+      const wort = (n, text) => !!n && new RegExp(`(^|[^a-z0-9])${norm(n).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z])`).test(norm(text));
+      const andere = this._haushalt().filter((h) => norm(h) !== norm(name));
+      return (this._d?.konten || []).map((k) => k.name).filter((k) => wort(name, k) && !andere.some((h) => wort(h, k)));
+    }
+
+    _personFormHtml(w) {
+      const haushalt = this._haushalt();
+      const person = w.person || w.name || "";
+      const namen = [...new Set([...haushalt, ...(person ? [person] : [])])];
+      const konten = (this._d?.konten || []).map((k) => k.name);
+      const auto = w.konten_auto !== false;
+      const autoListe = this._kontenAuto(person);
+      const kats = this._personKategorien();
+      const gewaehlt = new Set(w.konto_kategorien || []);
+      return `<div class="feld">
+          <label><span>Person im Haushalt</span><select data-f="person" data-neu="1">${namen.length ? "" : `<option value="">– keine Personen in Home Assistant –</option>`}${namen.map((n) => `<option value="${esc(n)}" ${n === person ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+        </div>
+        <div class="klein">Belege, die der peBs Assistent dieser Person zuordnet („für ${esc(person || "…")}“), kommen von selbst hierher – mit Arzt, Zahnarzt, Kleidung, Mittagessen &amp; Co.</div>
+        <h4><ha-icon icon="mdi:credit-card-outline"></ha-icon>Konten dieser Person</h4>
+        <label class="haken"><input type="checkbox" data-f="konten_auto" data-neu="1" ${auto ? "checked" : ""}>Automatisch: Konten mit nur ihrem Namen${auto ? ` – ${autoListe.length ? esc(autoListe.join(", ")) : "keins gefunden"}` : ""}</label>
+        ${auto ? "" : konten.length ? `<div class="wahl-liste">${konten.map((k) => `<label class="haken"><input type="checkbox" data-fl="konten" value="${esc(k)}" ${(w.konten || []).includes(k) ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>` : `<div class="klein">peBs Kontoauszüge meldet keine Konten.</div>`}
+        <h4><ha-icon icon="mdi:tag-multiple-outline"></ha-icon>Was von diesen Konten zählt</h4>
+        <div class="wahl-liste">${kats.map((k) => `<label class="haken"><input type="checkbox" data-fl="konto_kategorien" value="${esc(k.id)}" ${gewaehlt.has(k.id) ? "checked" : ""}><ha-icon icon="${esc(k.icon)}"></ha-icon>${esc(k.name)}</label>`).join("")}</div>
+        <div class="klein">Lebensmittel, Urlaub, Tanken oder Wohnen auf der eigenen Karte gelten meist allen – die zählen nie bei einer Person. Gemeinschaftskonten auch nicht: Was von dort für eine Person war, kommt über den Beleg im Assistenten.</div>`;
+    }
+
+    // Personen im Haushalt (Home Assistant) ohne eigene Gruppe – für die Knöpfe „+ Name“ im Zahnrad
+    _personenOhneGruppe() {
+      const gruppen = this._alleGruppen();
+      return this._haushalt().filter((n) => !gruppen.some((g) => norm(g.name) === norm(n) || (g.art === "person" && norm(g.person || "") === norm(n))));
+    }
+
+    _personInfoHtml(g) {
+      const kats = this._personKategorien();
+      const zaehlt = Array.isArray(g.konto_kategorien) ? kats.filter((k) => g.konto_kategorien.includes(k.id)) : kats;
+      const konten = g.konten_aktiv || [];
+      return `<div class="person-info"><ha-icon icon="mdi:account-outline"></ha-icon><div>Belege „für ${esc(g.person || g.name)}“ aus dem peBs Assistent${konten.length ? ` und vom Konto ${esc(konten.join(", "))}` : ""}.${konten.length && zaehlt.length < kats.length ? ` Von den Konten zählen nur: ${esc(zaehlt.map((k) => k.name).join(", ") || "nichts")}.` : ""}</div></div>`;
     }
 
     // ------------------------------------------------------------------ Einstellungen (Zahnrad)
@@ -2990,7 +3054,7 @@
           <button class="mini" data-aktion="schieben|${esc(g.id)}|${i - 1}" ${i ? "" : "disabled"} title="nach oben" aria-label="nach oben"><ha-icon icon="mdi:arrow-up"></ha-icon></button>
           <button class="mini" data-aktion="schieben|${esc(g.id)}|${i + 1}" ${i < gruppen.length - 1 ? "" : "disabled"} title="nach unten" aria-label="nach unten"><ha-icon icon="mdi:arrow-down"></ha-icon></button>
           <button class="mini" data-aktion="gruppeForm|${esc(g.id)}|einst" title="bearbeiten" aria-label="bearbeiten"><ha-icon icon="mdi:pencil-outline"></ha-icon></button></div>`).join("")}</div>
-        ${this._form?.art === "gruppe" && (!this._form.key || this._form.ort === "einst") ? this._gruppeFormHtml() : `<div class="knoepfe"><button class="k" data-aktion="gruppeForm"><ha-icon icon="mdi:plus"></ha-icon>Gruppe</button></div>`}
+        ${this._form?.art === "gruppe" && (!this._form.key || this._form.ort === "einst") ? this._gruppeFormHtml() : `<div class="knoepfe"><button class="k" data-aktion="gruppeForm"><ha-icon icon="mdi:plus"></ha-icon>Gruppe</button>${this._personenOhneGruppe().map((n) => `<button class="k" data-aktion="personNeu|${esc(n)}"><ha-icon icon="mdi:account-plus-outline"></ha-icon>${esc(n)}</button>`).join("")}</div>`}
         ${this._standardHtml()}
         <h4><ha-icon icon="mdi:filter-check-outline"></ha-icon>Regeln (${regeln.length})</h4>
         ${regeln.length ? `<div class="glist">${[...regeln].reverse().map((r) => {
@@ -3000,13 +3064,14 @@
         }).join("")}</div>` : `<div class="klein">Noch keine – Regeln entstehen beim Zuordnen („auch künftig“) und für Verträge im Assistenten.</div>`}
         <h4><ha-icon icon="mdi:database-outline"></ha-icon>Quellen</h4>
         ${quelle(q.assistent?.da && !q.assistent?.alt, `peBs Assistent: ${q.assistent?.alt ? "zu alt (ab 1.45.0)" : q.assistent?.da ? `${zahlF(q.assistent.dokumente || 0)} Belege mit Betrag` : "nicht eingerichtet"}`)}
-        ${quelle(q.konto?.da, `peBs Kontoauszüge: ${q.konto?.da ? `${zahlF(q.konto.buchungen || 0)} Buchungen aus ${zahlF(q.konto.kategorien || 0)} passenden Kategorien` : "nicht eingerichtet"}`)}
+        ${quelle(q.konto?.da, `peBs Kontoauszüge: ${q.konto?.da ? `${zahlF(q.konto.buchungen || 0)} Buchungen aus ${zahlF(q.konto.kategorien || 0)} passenden Kategorien${q.konto.personen_konten ? ` und ${zahlF(q.konto.personen_konten)} ${q.konto.personen_konten === 1 ? "Konto" : "Konten"} von Personen` : ""}` : "nicht eingerichtet"}`)}
         ${quelle(q.fahrtenbuch?.da, `Fahrtenbuch: ${q.fahrtenbuch?.da ? `${zahlF(q.fahrtenbuch.tankungen || 0)} Tankungen, Daten seit ${datum(q.fahrtenbuch.seit)}` : "nicht eingerichtet"}`)}
         <div class="klein">Version ${esc(d.version || VERSION)} · Karte ${VERSION}</div>
         ${this._hilfe("einst", "So funktioniert's", [
           "<b>Zählen ab</b>: Ältere Buchungen und Belege bleiben draußen (Standard: 1. Januar des Vorjahrs).",
           "<b>Gruppen</b>: Fahrzeuge, Haus oder alles andere, wofür du Kosten sammeln willst (z. B. ein Rechtsstreit). Fahrzeuge aus dem Fahrtenbuch bekommen Tankungen bzw. Ladekosten von selbst. <b>Stichwörter</b> (Kennzeichen, Vertragsnummer) ordnen Buchungen und Belege mit diesem Text der Gruppe zu – ein Kennzeichen in jeder Schreibweise („AB-CD 123“ = „AB CD 1 23“). Ausgeblendete Gruppen behalten ihre Zuordnungen.",
           "<b>Wenn die Gruppe nicht erkennbar ist</b> (neu in 1.1): je Kategorie ein Standard, z. B. Parken & Maut → ein Auto. Gilt nur, wenn weder Claude noch Regel, Kennzeichen, Name oder Vertrag etwas sagen. Verträge (Leasing, Versicherung, Kfz-Steuer) haben keinen Standard – sie gehören zu genau einem Fahrzeug.",
+          `<b>Personen</b> (neu in 1.3): je Person im Haushalt eine Gruppe – angelegt aus den Personen in Home Assistant, weitere über die Knöpfe mit dem Namen neben „+ Gruppe“. Dorthin kommen die Belege, die der peBs Assistent dieser Person zuordnet (dort im Dokument unter „Für“ änderbar), und die Buchungen ihrer eigenen Konten (Kreditkarte, PayPal …) – beides nur mit Kategorien für Personen: ${esc(this._personKategorien().map((k) => k.name).join(", "))}. An eine Person adressierte Haushaltsrechnungen (Strom, Versicherung des Hauses …) zählen nicht bei ihr, Gemeinschaftskonten auch nicht. Welche Konten und welche Kategorien von dort zählen, stellst du bei der Gruppe ein (Stift); eine einzelne Buchung nimmst du mit „Zählt nicht mit“ heraus.`,
           "<b>Regeln</b> entstehen, wenn du „auch künftig“ ankreuzt oder im Assistenten einen Vertrag zuordnest; sie gelten für alle passenden Posten, auch rückwirkend. Löschen nimmt die Zuordnung zurück.",
         ])}
       </div>`;
@@ -3016,7 +3081,8 @@
     _standardHtml() {
       const d = this._d;
       const aktiv = this._alleGruppen().filter((g) => !g.aus);
-      const arten = [...new Set(aktiv.map((g) => g.art))].filter((art) => aktiv.filter((g) => g.art === art).length > 1);
+      // Personen nicht: dorthin kommt nur, was Beleg oder Konto der Person sagen
+      const arten = [...new Set(aktiv.map((g) => g.art))].filter((art) => art !== "person" && aktiv.filter((g) => g.art === art).length > 1);
       if (!arten.length) return "";
       const std = d.einstellungen?.standard || {};
       const kats = (d.kategorien || []).filter((k) => k.standard && (k.arten || []).some((a) => arten.includes(a)));
@@ -3231,8 +3297,12 @@
 
     _a_gruppeForm(gid, ort) {
       const g = gid ? this._gruppe(gid) : null;
+      const pk = this._personKategorien().map((k) => k.id);
       this._form = { art: "gruppe", key: gid || "", ort: ort || (gid ? "gruppe" : "einst"), werte: g ? { name: g.name, art: g.art, icon: g.icon, fahrtenbuch: g.fahrtenbuch || "",
-        stichwoerter: (g.stichwoerter || []).join(", "), konto: (g.konto || []).join(", "), notiz: g.notiz || "", aus: !!g.aus } : { name: "", art: "fahrzeug", icon: "", fahrtenbuch: "", stichwoerter: "", konto: "", notiz: "" } };
+        stichwoerter: (g.stichwoerter || []).join(", "), konto: (g.konto || []).join(", "), notiz: g.notiz || "", aus: !!g.aus,
+        person: g.person || g.name, konten_auto: g.konten_auto !== false, konten: [...(g.konten_auto === false ? g.konten || [] : g.konten_aktiv || [])],
+        konto_kategorien: Array.isArray(g.konto_kategorien) ? [...g.konto_kategorien] : pk }
+        : { name: "", art: "fahrzeug", icon: "", fahrtenbuch: "", stichwoerter: "", konto: "", notiz: "", person: "", konten_auto: true, konten: [], konto_kategorien: pk } };
       if (!gid || ort === "einst") this._einst = true;
       this._darstellen();
     }
@@ -3319,8 +3389,22 @@
       const w = this._form?.werte || {};
       const daten = { name: (w.name || "").trim(), art: w.art || "sonstiges", icon: (w.icon || "").trim(), fahrtenbuch: w.art === "fahrzeug" ? w.fahrtenbuch || "" : "",
         stichwoerter: w.stichwoerter || "", konto: w.konto || "", notiz: w.notiz || "", aus: !!w.aus };
+      if (w.art === "person") {
+        // Person (ab 1.3.0): Name im Haushalt, Konten (automatisch oder gewählt), Kategorien aus den Konten (alle = null)
+        const alle = this._personKategorien().map((k) => k.id);
+        const kats = (w.konto_kategorien || []).filter((k) => alle.includes(k));
+        Object.assign(daten, { person: (w.person || w.name || "").trim(), konten_auto: w.konten_auto !== false,
+          konten: w.konten_auto !== false ? [] : [...(w.konten || [])],
+          konto_kategorien: alle.every((k) => kats.includes(k)) ? null : kats });
+      }
       if (this._form?.key) daten.id = this._form.key;
       return this._speichern(knopf, "gruppe", daten, () => { this._form = null; });
+    }
+
+    // Zahnrad › „+ Person“: Gruppe für eine Person im Haushalt, ohne Formular (Konten automatisch, alle Kategorien)
+    async _a_personNeu(name, _x, knopf) {
+      if (!name) return null;
+      return this._speichern(knopf, "gruppe", { name, art: "person", person: name }, () => { this._einst = true; });
     }
 
     async _a_gruppeLoeschen(_w, _x, knopf) {
