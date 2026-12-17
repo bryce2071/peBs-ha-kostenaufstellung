@@ -14,7 +14,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.1.1";
+  const VERSION = "1.2.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -2832,6 +2832,13 @@
         z.push(zeile("Betrag", `${esc(eur(p.betrag_info))} laut Schreiben – zählt nicht hier, sondern über die Abbuchungen`));
       }
       if (p.km) z.push(zeile("km-Stand", esc(zahlF(p.km))));
+      if (p.gegenpartei && p.gegenpartei !== p.titel) z.push(zeile("Empfänger", esc(p.gegenpartei)));
+      if (p.zweck && p.zweck !== p.unter) z.push(zeile("Verwendungszweck", esc(p.zweck)));
+      if (p.konto) z.push(zeile("Konto", esc(p.konto) + (p.umsatzart ? ` · ${esc(p.umsatzart)}` : "")));
+      if (p.bestellung) z.push(zeile("Gekauft", esc(p.bestellung)));
+      if (p.google) z.push(zeile("Google", esc(p.google)));
+      if ((p.belege || []).length) z.push(zeile("Beleg", esc(p.belege.join(", "))));
+      if (p.konto_notiz) z.push(zeile("Notiz im Konto", esc(p.konto_notiz)));
       if (p.kat_konto) z.push(zeile("Im Konto", esc(p.kat_konto)));
       if (p.vertrag_name) z.push(zeile("Vertrag", esc(p.vertrag_name)));
       if ((p.kennzeichen || []).length) z.push(zeile("Kennzeichen", esc(p.kennzeichen.join(", "))));
@@ -3059,6 +3066,7 @@
         "<b>Woher:</b> Belege aus dem peBs Assistent (Rechnungen), Buchungen aus peBs Kontoauszüge, Tankungen und Ladekosten aus dem Fahrtenbuch – dazu eigene Einträge. Die Kostenaufstellung liest nur, sie ändert dort nichts.",
         "<b>Einmal gezählt:</b> Rechnung und Abbuchung derselben Zahlung sind ein Posten (Zahlungsabgleich des Assistenten; sonst gleicher Betrag, höchstens 14 Tage auseinander, ähnlicher Name). Tank- und Ladebuchungen zählen, seit es das Fahrtenbuch gibt, nur dort; davor kommen sie aus dem Konto (Tanken zum Verbrenner, Laden zum E-Auto).",
         "<b>Zuordnung:</b> Claude ordnet neue Belege bei der Auswertung im Assistenten zu. Dazu Regeln, Stichwörter der Gruppen (auch Kennzeichen), der Name der Gruppe im Vertrag („Leasing XY“), die Kategorie im Konto und der Standard je Kategorie. Was typisch für eine Gruppe ist, aber unklar bleibt (z. B. Parken bei zwei Autos), steht im Assistenten unter „Zu entscheiden“ – Zahlungen eines Vertrags oder Empfängers zusammen, mit einem Knopf je Fahrzeug.",
+        "<b>Details zum Zuordnen</b> (neu in 1.2): Im Assistenten zeigt jeder Eintrag unter „Kosten zuordnen“ seine Zahlungen einzeln – Datum, Betrag, ganzer Verwendungszweck, Konto, Kategorie, Vertrag, gekaufte Artikel – mit Knöpfen je Zahlung (nur diese) und „In den Kontoauszügen ansehen“. „Alle → …“ ordnet alle Zahlungen des Eintrags zu. Hier in der Karte stehen dieselben Angaben in den Details eines Postens.",
         "<b>Kennzeichen lernen</b> (neu in 1.1): Steht in einer Zahlung genau ein Kennzeichen (Kfz-Versicherung, Kfz-Steuer), merkt sich die Gruppe es beim Zuordnen – alle anderen Zahlungen damit kommen dann von selbst richtig.",
         "<b>Schreiben zu Verträgen</b> (Beitragsrechnung, Bescheid), deren Zahlungen als Abbuchungen kommen, zählen nicht doppelt: Sie stehen ohne Betrag unter „Was gemacht wurde“.",
         "<b>Antippen</b>: Gruppe → Kategorien → Posten mit Quelle, Zuordnung, Notiz, Links zum Beleg und zu den Kontoauszügen. „Zuordnung ändern“ geht immer; „auch künftig“ macht eine Regel daraus. „Zählt nicht mit“ nimmt einen Posten heraus.",

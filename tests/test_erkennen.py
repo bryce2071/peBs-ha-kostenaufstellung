@@ -175,3 +175,33 @@ def test_bisherige_beispiele_bleiben():
     assert p["konto:b7"]["vorschlag"]["kategorie"] == "werkstatt"
     assert p["konto:b6"]["vorschlag"]["kategorie"] == "reifen"
     assert p["konto:b9"]["kennzeichen"] == ["MS-AB 12"]
+
+
+def test_details_je_zahlung_mit_eigenen_knoepfen():
+    """Ab 1.2.0: jeder Eintrag unter „Zu entscheiden“ bringt die einzelnen Zahlungen mit (Datum, Betrag, ganzer
+    Verwendungszweck, Konto, Kategorie …), bei mehreren mit Knöpfen je Zahlung und Sprung in die Kontoauszüge."""
+    konto = [_b(f"p{i}", f"2026-10-0{i}", -(3.0 + i), "Parkhaus Musterstadt", "Mobilitaet/Auto",
+                f"PARKHAUS MUSTERSTADT/DE 0{i}.10.2026 Kartenzahlung " + "x" * 200) for i in range(1, 4)]
+    konto[0]["bestellung"] = {"artikel": ["Eiskratzer Muster", "Scheibenreiniger"]}
+    konto.append(_b("x1", "2026-10-05", -12.0, "Muster Galerie", "Mobilitaet/Auto", "Kartenzahlung"))
+    sp = _sp()
+    posten = list(_rechnen(sp, konto).values())
+    e = logik.entscheidungen(posten, sp, konto_pfad="/dashboard-geld/konten")["eintraege"]
+    buendel = next(x for x in e if x["id"].startswith("n:"))
+    assert buendel["details_titel"] == "3 Zahlungen" and len(buendel["details"]) == 3
+    assert [a["name"] for a in buendel["aktionen"]][:2] == ["Alle → Benziner", "Alle → Stromer"]
+    z = buendel["details"][-1]  # die älteste Zahlung steht unten
+    assert z["id"] == "konto:p1" and z["betrag"] == 4.0 and len(z["text"]) > 140
+    assert ["Konto", "Girokonto"] in z["angaben"] and ["Gekauft", "Eiskratzer Muster · Scheibenreiniger"] in z["angaben"]
+    assert z["link"] == {"pfad": "/dashboard-geld/konten", "suche": "Parkhaus 4,00", "text": "In den Kontoauszügen ansehen",
+                         "icon": "mdi:bank-outline"}
+    assert [a["key"] for a in z["aktionen"]] == ["g:g_benziner", "g:g_stromer", "aus"]
+    einzel = next(x for x in e if x["id"] == "konto:x1")
+    assert einzel["details_titel"] == "Details" and "aktionen" not in einzel["details"][0]
+    # ohne Fundstelle der Kontoauszüge kein Sprung
+    assert "link" not in logik.entscheidungen(posten, sp)["eintraege"][0]["details"][0]
+    # Knopf an einer Zahlung: nur diese, von Hand
+    assert logik.entscheiden(sp, posten, "konto:p2", "g:g_stromer", {})["ok"]
+    p = _rechnen(sp, konto)
+    assert (p["konto:p2"]["gruppe"], p["konto:p2"]["von"]) == ("g_stromer", "hand")
+    assert p["konto:p1"]["status"] == "offen" and p["konto:p3"]["status"] == "offen"

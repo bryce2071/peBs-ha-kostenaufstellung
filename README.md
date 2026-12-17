@@ -51,6 +51,11 @@ Zahlungen eines Vertrags (`v:…`) bzw. eines Empfängers (`n:…`) als **ein** 
 (Aktion `g:<Gruppe>`). Bei einem Vertrag wird die Wahl eine Regel für alle seine Zahlungen, bei einem Empfänger auf
 Wunsch (vorausgewählt) auch für künftige. Steht in den Zahlungen genau ein neues **Kennzeichen**, merkt sich die Gruppe
 es (Feld `kennzeichen`, vorausgewählt); das Kästchen `standard` setzt den Standard der Kategorie.
+Ab 1.2.0 bringt jeder Eintrag `details` mit (Darstellung ab peBs Assistent 1.46.0): jede Zahlung einzeln mit Datum,
+Betrag, ganzem Verwendungszweck, Konto, Umsatzart, Kategorie im Konto, Vertrag, Kennzeichen, gekauften Artikeln
+(peBs Bestellliste), Google-Kauf und Belegen, dazu `link` in die Karte von peBs Kontoauszüge (Suche nach Empfänger und
+Betrag). Bei mehreren Zahlungen hat jede Zeile eigene Knöpfe (`g:<Gruppe>`, `aus` – nur diese Zahlung, von Hand);
+die Knöpfe des Eintrags heißen dann „Alle → …“.
 
 ## Karte
 

@@ -25,6 +25,9 @@
   (`KONTO_ALLGEMEIN`): Kategorie zuerst aus dem Text; Standard je Kategorie in `einstellungen.standard`
   (`standard_setzen`, nicht für `STANDARD_NICHT`); „Zu entscheiden“ bündelt je Vertrag (`v:`) und Empfänger (`n:`,
   `_buendel`), Knöpfe je Fahrzeug (`g:<Gruppe>` aus `vorschlag.gruppen`), Felder `kennzeichen`/`standard`.
+- Ab 1.2.0: Details je Eintrag (`_detail`, `_buchung_mehr` – Felder der Buchung, die nur angezeigt werden), Sprung in
+  peBs Kontoauszüge über `Kern.ort()` (`_suchtext`: erstes Wort und Betrag). Das Feld `details` zeigt der peBs
+  Assistent ab 1.46.0 – ändert sich dort der Aufbau, hier mitziehen.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

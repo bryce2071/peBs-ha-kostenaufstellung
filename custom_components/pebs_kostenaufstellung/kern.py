@@ -216,7 +216,7 @@ class Kern:
         felder = ("key", "quelle", "datum", "betrag", "titel", "unter", "gruppe", "kategorie", "von", "status",
                   "grund", "notiz", "dok", "paperless_id", "buchungen", "bezahlt", "km", "kat_konto", "vertrag_name",
                   "zeitraum", "jahr", "aufgaben", "betrag_info", "status_zahlung", "name", "monat_fest", "vorschlag",
-                  "kennzeichen")
+                  "kennzeichen", "zweck", "gegenpartei", "umsatzart", "konto_notiz", "bestellung", "google", "belege")
         return {
             "version": VERSION, "heute": heute.isoformat(), "stand": self.stand,
             "gruppen": self.sp["gruppen"],
@@ -247,14 +247,21 @@ class Kern:
             ids = [str(x) for x in d.get("dokumente") or []] if d.get("dokumente") is not None else None
             return {"ok": True, "dokumente": logik.zuordnungen_fuer_dokumente(self.posten, self.sp, ids)}
         if name == "assistent_offen":
-            e = logik.entscheidungen(self.posten, self.sp, mit_verworfen=bool(d.get("mit_verworfen")))
+            try:
+                konto_pfad = ((await self.ort()).get("konto") or {}).get("pfad") or ""
+            except Exception:  # noqa: BLE001 – ohne Sprung in die Kontoauszüge weiter
+                konto_pfad = ""
+            e = logik.entscheidungen(self.posten, self.sp, mit_verworfen=bool(d.get("mit_verworfen")),
+                                     konto_pfad=konto_pfad)
             gruppen_text = ", ".join(g["name"] for g in self.sp["gruppen"] if not g.get("aus"))
             return {"ok": True, "name": NAME, "gruppen": [{
                 "key": "zuordnen", "titel": "Kosten zuordnen", "icon": "mdi:folder-arrow-right-outline",
                 "text": ("Ausgaben, die typisch für ein Fahrzeug, das Haus oder eine andere Gruppe der Kostenaufstellung "
                          "sind (Werkstatt, Leasing, Kfz-Versicherung, Handwerker …), aber noch keiner Gruppe gehören. "
-                         f"Gruppen: {gruppen_text}. Zahlungen eines Vertrags stehen zusammen – die Wahl gilt für alle. "
-                         "„Zählt nicht mit“ nimmt den Posten aus der Aufstellung."),
+                         f"Gruppen: {gruppen_text}. Zahlungen eines Vertrags oder Empfängers stehen zusammen: „Alle → …“ "
+                         "gilt für alle, die Knöpfe an einer Zahlung in den Details nur für diese. „Zählt nicht mit“ nimmt "
+                         "den Posten aus der Aufstellung. Wohin Parken & Co. gehen, wenn das Fahrzeug nicht erkennbar "
+                         "ist, legst du in der Kostenaufstellung beim Zahnrad fest."),
                 "leer": "Alles zugeordnet.", "eintraege": e["eintraege"], "verworfen": e["verworfen"]}]}
         if name == "assistent_entscheiden":
             if str(d.get("gruppe") or "zuordnen") != "zuordnen":

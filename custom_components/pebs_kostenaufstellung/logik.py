@@ -520,6 +520,21 @@ def _konto_text(b: dict[str, Any]) -> str:
     return " ".join(str(b.get(k) or "") for k in ("gegenpartei", "name_eigen", "zweck", "vertrag_name"))
 
 
+def _buchung_mehr(b: dict[str, Any]) -> dict[str, Any]:
+    """Was in den Details einer Buchung steht: ganzer Verwendungszweck, Gegenpartei, Umsatzart, Notiz, gekaufte Artikel
+    (peBs Bestellliste), Google-Kauf und angehängte Belege – nur Texte, keine Kennungen."""
+    best = b.get("bestellung") if isinstance(b.get("bestellung"), dict) else {}
+    goo = b.get("google") if isinstance(b.get("google"), dict) else {}
+    artikel = [txt(a, 80) for a in best.get("artikel") or [] if txt(a)]
+    return {
+        "zweck": txt(b.get("zweck"), 400), "gegenpartei": txt(b.get("gegenpartei"), 120),
+        "umsatzart": txt(b.get("umsatzart"), 40), "konto_notiz": txt(b.get("notiz"), 160),
+        "bestellung": " · ".join(artikel[:4]) + (f" (+{len(artikel) - 4})" if len(artikel) > 4 else ""),
+        "google": txt(goo.get("produkt") or goo.get("artikel"), 120),
+        "belege": [txt(x.get("titel"), 80) for x in b.get("belege") or [] if isinstance(x, dict) and txt(x.get("titel"))][:3],
+    }
+
+
 def _dok_text(d: dict[str, Any]) -> str:
     k = d.get("kosten") or {}
     return " ".join(str(x or "") for x in (d.get("titel"), d.get("art"), d.get("absender"), d.get("fahrzeug"),
@@ -598,7 +613,7 @@ def posten_bauen(quellen: dict[str, Any], sp: dict[str, Any], heute: date) -> li
             "titel": name or txt(b.get("zweck"), 80) or "Buchung", "unter": txt(b.get("zweck"), 140),
             "name": name, "text": _konto_text(b), "kat_konto": kat, "vertrag": str(b.get("vertrag") or ""),
             "vertrag_name": txt(b.get("vertrag_name"), 80), "konto": txt(b.get("konto"), 60), "buchungen": [bid],
-            "bezahlt": datum,
+            "bezahlt": datum, **_buchung_mehr(b),
         })
 
     fb = quellen.get("fahrtenbuch") if isinstance(quellen.get("fahrtenbuch"), dict) else {}
@@ -1091,10 +1106,11 @@ def _neues_kennzeichen(liste: list[dict[str, Any]], sp: dict[str, Any]) -> str:
     return alle[0]
 
 
-def entscheidungen(posten: list[dict[str, Any]], sp: dict[str, Any], *, mit_verworfen: bool = False
-                   ) -> dict[str, Any]:
+def entscheidungen(posten: list[dict[str, Any]], sp: dict[str, Any], *, mit_verworfen: bool = False,
+                   konto_pfad: str = "") -> dict[str, Any]:
     """Einträge für „Zu entscheiden“ im peBs Assistent: offene Posten – Buchungen eines Vertrags und eines Empfängers
-    zusammengefasst, je Fahrzeug ein Knopf."""
+    zusammengefasst, je Fahrzeug ein Knopf; jeder Eintrag mit Details (jede Zahlung einzeln, mit eigenen Knöpfen).
+    konto_pfad: Fundstelle der Karte von peBs Kontoauszüge (Sprung zur Buchung)."""
     gruppen = [g for g in sp["gruppen"] if not g.get("aus")]
     optionen_g = [{"wert": g["id"], "name": g["name"]} for g in gruppen]
     namen = ", ".join(g["name"] for g in gruppen)
@@ -1111,17 +1127,19 @@ def entscheidungen(posten: list[dict[str, Any]], sp: dict[str, Any], *, mit_verw
         if bid.startswith("v:"):
             titel = p.get("vertrag_name") or p.get("titel")
             unter = " · ".join(x for x in (f"Vertrag mit {seit}" if mehr else "Vertrag", p.get("kat_konto")) if x)
-            e = _entscheidung(bid, p, liste, titel, unter, optionen_g, namen, gruppen, sp, regel=None)
+            e = _entscheidung(bid, p, liste, titel, unter, optionen_g, namen, gruppen, sp, regel=None,
+                              konto_pfad=konto_pfad)
             e["hinweis"] = " ".join(x for x in (e["hinweis"], "Gilt für alle Zahlungen dieses Vertrags.") if x)
         elif bid.startswith("n:") and mehr:
             unter = " · ".join(x for x in (seit, p.get("kat_konto")) if x)
-            e = _entscheidung(bid, p, liste, p["titel"], unter, optionen_g, namen, gruppen, sp, regel=True)
+            e = _entscheidung(bid, p, liste, p["titel"], unter, optionen_g, namen, gruppen, sp, regel=True,
+                              konto_pfad=konto_pfad)
         else:
             if bid.startswith("n:"):
                 bid = p["key"]
             unter = " · ".join(x for x in (p.get("unter"), p.get("kat_konto")) if x)
             e = _entscheidung(bid, p, liste, p["titel"], unter, optionen_g, namen, gruppen, sp,
-                              regel=False if p.get("name") else None)
+                              regel=False if p.get("name") else None, konto_pfad=konto_pfad)
         eintraege.append(e)
         if len(eintraege) >= ZU_ENTSCHEIDEN_MAX:
             break
@@ -1145,9 +1163,44 @@ def entscheidungen(posten: list[dict[str, Any]], sp: dict[str, Any], *, mit_verw
     return {"eintraege": eintraege, "verworfen": verworfen, "anzahl": len(offen)}
 
 
+DETAILS_MAX = 60  # Zahlungen je Eintrag in den Details
+
+
+def _suchtext(p: dict[str, Any]) -> str:
+    """Suche für den Sprung in peBs Kontoauszüge: erstes Wort des Empfängers und der Betrag („Parkhaus 3,50“)."""
+    wort = next((w for w in str(p.get("name") or p.get("zweck") or "").split() if len(w) >= 3), "")
+    betrag = f"{abs(p['betrag']):.2f}".replace(".", ",") if isinstance(p.get("betrag"), (int, float)) else ""
+    return " ".join(x for x in (wort[:40], betrag) if x)
+
+
+def _detail(p: dict[str, Any], knoepfe: list[dict[str, Any]], konto_pfad: str) -> dict[str, Any]:
+    """Eine Zeile der Details: was man zum Zuordnen wissen muss."""
+    if p["quelle"] == "dok":
+        angaben = [["Absender", p.get("name")], ["Art", (p.get("unter") or "").split(" · ")[-1]],
+                   ["Fahrzeug laut Beleg", p.get("fahrzeug")], ["Kategorie im Konto", p.get("kat_konto")],
+                   ["Vertrag", p.get("vertrag_name")], ["Kennzeichen", ", ".join(p.get("kennzeichen") or [])]]
+        text = txt((p.get("kosten") or {}).get("was"), 300)
+    else:
+        angaben = [["Konto", p.get("konto")], ["Art", p.get("umsatzart")], ["Kategorie im Konto", p.get("kat_konto")],
+                   ["Vertrag", p.get("vertrag_name")], ["Kennzeichen", ", ".join(p.get("kennzeichen") or [])],
+                   ["Gekauft", p.get("bestellung")], ["Google", p.get("google")],
+                   ["Beleg", ", ".join(p.get("belege") or [])], ["Notiz im Konto", p.get("konto_notiz")]]
+        if p.get("gegenpartei") and norm(p["gegenpartei"]) != norm(p.get("titel")):
+            angaben.insert(0, ["Empfänger", p["gegenpartei"]])
+        text = p.get("zweck") or p.get("unter") or ""
+    zeile: dict[str, Any] = {"id": p["key"], "datum": p["datum"], "titel": txt(p.get("titel"), 120), "text": text,
+                             "betrag": p.get("betrag"), "angaben": [[k, txt(v, 200)] for k, v in angaben if txt(v)]}
+    if konto_pfad and p["quelle"] == "konto":
+        zeile["link"] = {"pfad": konto_pfad, "suche": _suchtext(p), "text": "In den Kontoauszügen ansehen",
+                         "icon": "mdi:bank-outline"}
+    if knoepfe:
+        zeile["aktionen"] = knoepfe
+    return zeile
+
+
 def _entscheidung(eid: str, p: dict[str, Any], liste: list[dict[str, Any]], titel: str, unter: str,
                   optionen_g: list[dict[str, Any]], namen: str, gruppen: list[dict[str, Any]], sp: dict[str, Any], *,
-                  regel: bool | None) -> dict[str, Any]:
+                  regel: bool | None, konto_pfad: str = "") -> dict[str, Any]:
     """regel: None = kein Feld „künftig“, sonst sein Startwert."""
     v = p.get("vorschlag") or {}
     vg = v.get("gruppe") if _gruppe(gruppen, v.get("gruppe")) else None
@@ -1173,19 +1226,29 @@ def _entscheidung(eid: str, p: dict[str, Any], liste: list[dict[str, Any]], tite
         felder.append({"key": "standard", "name": f"Alles in „{KAT[vk]['name']}“, bei dem die Gruppe nicht erkennbar "
                                                   "ist, künftig hierher", "typ": "ja_nein", "wert": False})
     aktionen: list[dict[str, Any]] = []
+    mehrere = len(liste) > 1
     if vg:
-        aktionen.append({"key": "vorschlag", "name": _vorschlag_text({"gruppe": vg, "kategorie": vk}, gruppen),
-                         "icon": "mdi:check", "haupt": True})
+        aktionen.append({"key": "vorschlag", "name": ("Alle → " if mehrere else "") + _vorschlag_text(
+            {"gruppe": vg, "kategorie": vk}, gruppen), "icon": "mdi:check", "haupt": True})
     for gid in knoepfe:
         g = _gruppe(gruppen, gid)
-        aktionen.append({"key": f"g:{gid}", "name": g["name"], "icon": g.get("icon") or "mdi:folder-outline",
-                         "haupt": True})
+        aktionen.append({"key": f"g:{gid}", "name": ("Alle → " if mehrere else "") + g["name"],
+                         "icon": g.get("icon") or "mdi:folder-outline", "haupt": True})
     aktionen.append({"key": "zuordnen", "name": "Andere Gruppe …" if vg else (
         "Kategorie, Regel …" if knoepfe else "Zuordnen …"), "icon": "mdi:folder-arrow-right-outline",
         "formular": True, "haupt": not vg and not knoepfe})
-    aktionen.append({"key": "aus", "name": "Zählt nicht mit", "icon": "mdi:close-circle-outline",
+    aktionen.append({"key": "aus", "name": "Alle zählen nicht mit" if mehrere else "Zählt nicht mit",
+                     "icon": "mdi:close-circle-outline",
                      **({"frage": f"Alle Zahlungen an „{txt(p.get('name'), 40)}“ nicht mitzählen – auch künftige?"}
                         if eid.startswith("n:") else {})})
+    # Details: jede Zahlung einzeln – bei mehreren mit eigenen Knöpfen (nur diese Zahlung, von Hand)
+    zeilen_knoepfe: list[dict[str, Any]] = []
+    if mehrere:
+        for gid in (knoepfe or ([vg] if vg else [])):
+            g = _gruppe(gruppen, gid)
+            zeilen_knoepfe.append({"key": f"g:{gid}", "name": g["name"], "icon": g.get("icon") or "mdi:folder-outline"})
+        zeilen_knoepfe.append({"key": "aus", "name": "Zählt nicht mit", "icon": "mdi:close-circle-outline"})
+    details = [_detail(x, zeilen_knoepfe, konto_pfad) for x in liste[:DETAILS_MAX]]
     hinweis = v.get("grund") or ""
     if vg:
         hinweis = f"Vorschlag: {_vorschlag_text({'gruppe': vg, 'kategorie': vk}, gruppen)}" + (
@@ -1194,7 +1257,9 @@ def _entscheidung(eid: str, p: dict[str, Any], liste: list[dict[str, Any]], tite
         hinweis = " · ".join(x for x in (hinweis, f"Kennzeichen {kz}") if x)
     return {"id": eid, "datum": p["datum"], "titel": txt(titel, 120), "unter": txt(unter, 200),
             "betrag": r2(sum(x["betrag"] or 0 for x in liste)) if len(liste) > 1 else p.get("betrag"),
-            "hinweis": hinweis, "paperless_id": p.get("paperless_id"), "felder": felder, "aktionen": aktionen}
+            "hinweis": hinweis, "paperless_id": p.get("paperless_id"), "felder": felder, "aktionen": aktionen,
+            "details": details, "details_titel": (f"{len(liste)} Zahlungen" if mehrere else "Details") + (
+                f" (die neuesten {DETAILS_MAX})" if len(liste) > DETAILS_MAX else "")}
 
 
 def _euro(x: float | None) -> str:
