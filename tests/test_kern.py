@@ -159,3 +159,31 @@ def test_kennzeichen_und_standard_ueber_die_dienste(hass: Any) -> None:
         assert r["einstellungen"]["standard"] == {}
 
     _lauf(ablauf())
+
+
+def test_ort_der_karte_lieber_ohne_einschraenkung(hass: Any) -> None:
+    """Sprünge aus anderen Karten gehen zur vollen Karte – nicht zur Karte „nur Fahrzeuge“ im Auto-Dashboard."""
+    class Dash:
+        def __init__(self, cfg: dict[str, Any]) -> None:
+            self.cfg = cfg
+
+        async def async_load(self, _force: bool) -> dict[str, Any]:
+            return self.cfg
+
+    class Lovelace:
+        dashboards = {
+            "dashboard-auto": Dash({"views": [{"title": "Kosten", "path": "kosten", "cards": [
+                {"type": "custom:pebs-kostenaufstellung-karte", "arten": ["fahrzeug"]}]}]}),
+            "dashboard-geld": Dash({"views": [{"title": "Konten", "path": "konten", "cards": [
+                {"type": "custom:pebs-kontoauszuege-karte"}]}, {"title": "Kosten", "path": "kosten", "type": "panel",
+                "cards": [{"type": "custom:pebs-kostenaufstellung-karte"}]}]}),
+        }
+
+    async def ablauf() -> None:
+        entry = await _einrichten(hass)
+        hass.data["lovelace"] = Lovelace()
+        ort = await entry.runtime_data.ort()
+        assert ort["eigen"]["pfad"] == "/dashboard-geld/kosten" and "eng" not in ort["eigen"]
+        assert ort["konto"]["pfad"] == "/dashboard-geld/konten"
+
+    _lauf(ablauf())

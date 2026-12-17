@@ -41,19 +41,19 @@ _LOGGER = logging.getLogger(__name__)
 ORTE_S = 10 * 60
 
 
-def _kartentypen(knoten: Any, tiefe: int = 0) -> Any:
-    """Typen aller Karten unter einer Ansicht (auch in Abschnitten, Stapeln und bedingten Karten)."""
+def _karten(knoten: Any, tiefe: int = 0) -> Any:
+    """Alle Karten unter einer Ansicht (auch in Abschnitten, Stapeln und bedingten Karten)."""
     if tiefe > 10:
         return
     if isinstance(knoten, list):
         for x in knoten:
-            yield from _kartentypen(x, tiefe + 1)
+            yield from _karten(x, tiefe + 1)
     elif isinstance(knoten, dict):
         if tiefe and isinstance(knoten.get("type"), str):
-            yield knoten["type"]
+            yield knoten
         for wert in knoten.values():
             if isinstance(wert, (dict, list)):
-                yield from _kartentypen(wert, tiefe + 1)
+                yield from _karten(wert, tiefe + 1)
 
 
 class Kern:
@@ -380,14 +380,18 @@ class Kern:
                 for nr, ansicht in enumerate(cfg.get("views") or []):
                     if not isinstance(ansicht, dict):
                         continue
-                    for typ in set(_kartentypen(ansicht)):
-                        schluessel = typen.get(typ)
-                        if schluessel and schluessel not in gefunden:
+                    for karte in _karten(ansicht):
+                        schluessel = typen.get(karte["type"])
+                        # die eigene Karte am liebsten ohne Einschränkung (nicht „nur Fahrzeuge“ im Auto-Dashboard)
+                        eng = schluessel == "eigen" and bool(karte.get("arten") or karte.get("gruppen"))
+                        if schluessel and (schluessel not in gefunden or (gefunden[schluessel]["eng"] and not eng)):
                             name = str(ansicht.get("title") or "").strip()
                             gefunden[schluessel] = {"titel": " › ".join(x for x in (dash_titel, name) if x),
-                                                    "pfad": f"/{basis}/{ansicht.get('path') or nr}"}
+                                                    "pfad": f"/{basis}/{ansicht.get('path') or nr}", "eng": eng}
         except Exception:  # noqa: BLE001 – ohne Fundstelle bleibt der Sprung aus
             _LOGGER.debug("%s: Karten in den Dashboards nicht gefunden", NAME, exc_info=True)
+        for ort in gefunden.values():
+            ort.pop("eng", None)
         self._orte = gefunden
         self._orte_zeit = time.monotonic()
         return gefunden
