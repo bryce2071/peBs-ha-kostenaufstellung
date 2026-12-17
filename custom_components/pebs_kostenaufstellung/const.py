@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_kostenaufstellung"
 NAME = "peBs Kostenaufstellung"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kostenaufstellung"
 
 SPEICHER_VERSION = 1
@@ -31,6 +31,9 @@ FAHRTENBUCH_SIGNAL = "fahrtenbuch_aktualisiert"
 ASSISTENT_DOMAIN = "pebs_assistent"
 ASSISTENT_DIENST = "kosten_belege"  # ab peBs Assistent 1.45.0
 ASSISTENT_SIGNAL = "pebs_assistent_neu"
+EINKAEUFE_DOMAIN = "pebs_einkaeufe"
+EINKAEUFE_DIENST = "personen"  # ab peBs Einkäufe 1.1.0: Artikel je Person vom Kassenzettel
+EINKAEUFE_SIGNAL = "pebs_einkaeufe_neu"
 
 KONTO_SEITE = 1000  # Buchungen je Abruf (der Dienst erlaubt bis 1000)
 KONTO_SEITEN_MAX = 8  # höchstens so viele Seiten je Kategorie
@@ -186,6 +189,10 @@ KATEGORIEN: list[dict[str, Any]] = [
      "woerter": ["schule", "schulbuch", "schulgeld", "schulranzen", "klassenfahrt", "klassenkasse", "nachhilfe",
                  "schulbedarf", "schulmaterial", "volkshochschule", "vhs", "fortbildung", "weiterbildung", "seminar", "studium", "hochschule",
                  "universität", "buchhandlung", "bücher", "thalia", "hugendubel"]},
+    # ab 1.7.0 – Lebensmittel einer Person vom Kassenzettel (peBs Einkäufe). Ohne Kategorie im Konto und ohne
+    # Stichwörter: Lebensmittel-Buchungen gelten meist allen, für eine Person zählt nur, was der Kassenzettel sagt
+    {"id": "lebensmittel", "name": "Lebensmittel & Getränke", "icon": "mdi:basket-outline", "arten": ["person"],
+     "konto": [], "woerter": []},
     {"id": "sonstiges", "name": "Sonstiges", "icon": "mdi:dots-horizontal-circle-outline",
      "arten": ["fahrzeug", "haus", "sonstiges", "person"], "konto": [], "woerter": []},
 ]
@@ -215,6 +222,19 @@ KENNZEICHEN_KATEGORIEN = ("versicherung", "kfz_steuer", "leasing", "tuev", "werk
 STANDARD_NICHT = ("leasing", "kfz_steuer", "versicherung", "benzin", "laden", "anwalt") + PERSON_KATEGORIEN
 # Beleg und Buchung derselben Zahlung, die der Assistent nicht verbunden hat: gleicher Betrag, so viele Tage Abstand
 PAAR_TAGE = 14
+# Artikel vom Kassenzettel (peBs Einkäufe, ab 1.7.0): Kategorie dort → Kategorie hier (für Personen). Zuerst zählt die
+# Kategorie im Konto des Artikels (Drogerie/Koerperpflege → Drogerie & Friseur), dann diese Liste, sonst Sonstiges
+EINKAUF_KATEGORIEN = {
+    "obst_gemuese": "lebensmittel", "brot": "lebensmittel", "milch": "lebensmittel", "fleisch": "lebensmittel",
+    "tiefkuehl": "lebensmittel", "vorrat": "lebensmittel", "suesses": "lebensmittel", "getraenke": "lebensmittel",
+    "kaffee": "lebensmittel", "alkohol": "lebensmittel", "drogerie": "koerperpflege", "gesundheit": "apotheke",
+    "kleidung": "kleidung", "elektro": "shopping", "geschenke": "shopping", "buero": "bildung", "medien": "bildung",
+    "freizeit": "freizeit",
+}
+# Was vom Beleg bzw. von der Buchung eines Kassenzettels nach Abzug der Artikel für Personen übrig bleibt: darunter
+# (Rundung der einzelnen Artikel) zählt der Posten ganz bei den Personen
+EINKAUF_REST = 0.05
+
 # Kategorien, die das Fahrtenbuch selbst zählt (seit es Daten hat): Buchungen dazu zählen dann nicht noch einmal
 FAHRTENBUCH_KATEGORIEN = ("benzin", "laden")
 

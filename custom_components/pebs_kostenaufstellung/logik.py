@@ -6,13 +6,16 @@ Begriffe
 - **Posten**: eine Ausgabe (oder Erstattung) bzw. ein Eintrag ohne Betrag (Chronik). Er entsteht aus einer Quelle:
   ``dok:<id>`` Dokument aus peBs Assistent (Rechnung, Beleg) – mit den Buchungen, die es bezahlt haben;
   ``konto:<uid>`` Buchung aus peBs Kontoauszüge ohne Dokument; ``tank:<id>`` Tankung und ``laden:<JJJJ-MM>``
-  Ladekosten eines Monats aus dem Fahrtenbuch; ``hand:<id>`` eigener Eintrag.
+  Ladekosten eines Monats aus dem Fahrtenbuch; ``hand:<id>`` eigener Eintrag; ab 1.7.0
+  ``einkauf:<Bon>:<Person>:<Kategorie>`` die Artikel einer Person von einem Kassenzettel (peBs Einkäufe).
 - **Zuordnung**: Gruppe und Kategorie eines Postens – von Hand (zuordnungen), von Claude bei der Auswertung im
   Assistenten (Feld „kosten“), über Regeln (Vertrag, Name, Text) oder von selbst (Fahrtenbuch, Stichwörter, Kategorie
   im Konto, einzige passende Gruppe). Ohne Zuordnung, aber typisch für eine Gruppe → „offen“ (Zu entscheiden).
 - **Person** (ab 1.3.0): Gruppe der Art „person“ für eine Person im Haushalt. Dorthin kommen Belege „für“ diese Person
   (Person im peBs Assistent: von Claude erkannt oder von Hand gewählt) und Buchungen von ihren eigenen Konten – beides nur
   mit einer Kategorie für Personen (Arzt, Zahnarzt, Kleidung, Mittagessen …), außer die Person ist von Hand gewählt.
+- **Kassenzettel** (ab 1.7.0): Artikel, die peBs Einkäufe einer Person zuschreibt, zählen bei ihr (je Kategorie ein
+  Posten). Beleg und Buchung desselben Kassenzettels zählen nur einmal und ohne diese Artikel (einkauf_abgleichen).
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ from .const import (
     ARTEN,
     BEOBACHTEN,
     BEOBACHTEN_KONTO,
+    EINKAUF_KATEGORIEN,
+    EINKAUF_REST,
     FAHRTENBUCH_KATEGORIEN,
     KATEGORIE_SONSTIGES,
     KATEGORIEN,
@@ -52,8 +57,9 @@ from .const import (
 )
 
 KAT: dict[str, dict[str, Any]] = {k["id"]: k for k in KATEGORIEN}
-QUELLEN = ("dok", "konto", "tank", "laden", "hand")
-QUELLE_NAME = {"dok": "Beleg", "konto": "Buchung", "tank": "Tankung", "laden": "Laden", "hand": "Eigener Eintrag"}
+QUELLEN = ("dok", "konto", "tank", "laden", "hand", "einkauf")
+QUELLE_NAME = {"dok": "Beleg", "konto": "Buchung", "tank": "Tankung", "laden": "Laden", "hand": "Eigener Eintrag",
+               "einkauf": "Kassenzettel"}
 VON_TEXT = {
     "hand": "von dir zugeordnet",
     "claude": "von Claude bei der Auswertung zugeordnet",
@@ -66,13 +72,15 @@ VON_TEXT = {
     "standard": "Standard für diese Kategorie",
     "person": "für diese Person laut peBs Assistent",
     "konto_person": "vom Konto dieser Person",
+    "einkauf": "für diese Person laut Kassenzettel (peBs Einkäufe)",
 }
 NUR_PERSON = "nur-person"  # Art für kategorien_fuer: nur die Kategorien für Personen (ohne gemeinsame wie Sonstiges)
-STATUS = ("zugeordnet", "offen", "aus", "fahrtenbuch", "ignoriert")
+# einkauf: alle Artikel zählen einzeln bei Personen (Kassenzettel); doppelt: dieselbe Zahlung wie ein Beleg, der zählt
+STATUS = ("zugeordnet", "offen", "aus", "fahrtenbuch", "ignoriert", "einkauf", "doppelt")
 REGEL_ARTEN = ("vertrag", "name", "text")
 REGEL_ART_NAME = {"vertrag": "Vertrag", "name": "Name", "text": "Text"}
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
-_KEY = re.compile(r"^(dok|konto|tank|laden|hand):[A-Za-z0-9_:.\-]{1,80}$")
+_KEY = re.compile(r"^(dok|konto|tank|laden|hand|einkauf):[A-Za-z0-9_:.\-]{1,80}$")
 _MONAT = re.compile(r"^\d{4}-\d{2}$")
 _UMLAUTE = (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss"))
 
@@ -731,12 +739,22 @@ def posten_bauen(quellen: dict[str, Any], sp: dict[str, Any], heute: date) -> li
             if beleg.get("quelle") == "pebs_assistent" and str(beleg.get("id")) in dok_ids:
                 zu_dok.setdefault(bid, str(beleg["id"]))
     _paare_finden(dokumente, buchungen, zu_dok)
+    # ab 1.7.0: Teile einer Buchung (peBs Kontoauszüge teilt Kartenzahlungen nach dem Kassenzettel auf) gehören zum
+    # Beleg, den die Buchung bezahlt hat
+    for bid, b in buchungen.items():
+        von = _teil_von(b)
+        if von and von in zu_dok:
+            zu_dok.setdefault(bid, zu_dok[von])
 
     for d in dokumente:
         if "fahrtenbuch" in (d.get("ziel") or []) and not d.get("kosten"):
             continue  # Tankbelege zählt das Fahrtenbuch
         did = str(d["id"])
         bez = [buchungen[b] for b, x in zu_dok.items() if x == did and b in buchungen]
+        # ein Teil zählt nicht neben der ganzen Buchung; Kategorie und Vertrag nur von ganzen Buchungen (die Teile
+        # haben die Kategorie der Artikel, nicht der Zahlung)
+        bez = [b for b in bez if _teil_von(b) not in {str(x.get("id")) for x in bez}]
+        ganze = [b for b in bez if not _teil_von(b)]
         betrag = zahl(d.get("betrag"))
         if betrag is None and bez:
             betrag = r2(-sum(float(b.get("betrag") or 0) for b in bez))
@@ -760,9 +778,10 @@ def posten_bauen(quellen: dict[str, Any], sp: dict[str, Any], heute: date) -> li
             "titel": txt(d.get("titel"), 120) or "Beleg", "unter": " · ".join(x for x in (
                 txt(d.get("absender"), 80), txt(d.get("art"), 40)) if x),
             "name": txt(d.get("absender"), 80), "text": _dok_text(d) + " " + " ".join(_konto_text(b) for b in bez),
-            "kat_konto": next((f"{b.get('kategorie')}/{b.get('unterkategorie')}" for b in bez if b.get("kategorie")), ""),
-            "vertrag": next((str(b.get("vertrag")) for b in bez if b.get("vertrag")), ""),
-            "vertrag_name": next((str(b.get("vertrag_name")) for b in bez if b.get("vertrag_name")), ""),
+            "kat_konto": next((f"{b.get('kategorie')}/{b.get('unterkategorie')}" for b in ganze if b.get("kategorie")),
+                              ""),
+            "vertrag": next((str(b.get("vertrag")) for b in ganze if b.get("vertrag")), ""),
+            "vertrag_name": next((str(b.get("vertrag_name")) for b in ganze if b.get("vertrag_name")), ""),
             "dok": did, "paperless_id": d.get("paperless_id"), "buchungen": [str(b.get("id")) for b in bez],
             "bezahlt": min((str(b.get("datum")) for b in bez), default="") or datum_iso(d.get("bezahlt_am")),
             "status_zahlung": txt(d.get("status"), 30), "kosten": kosten, "fahrzeug": txt(d.get("fahrzeug"), 60),
@@ -781,6 +800,9 @@ def posten_bauen(quellen: dict[str, Any], sp: dict[str, Any], heute: date) -> li
         betrag = zahl(b.get("betrag"))
         if not datum or datum < ab or betrag is None or b.get("umbuchung"):
             continue
+        ek = b.get("einkauf") if isinstance(b.get("einkauf"), dict) else {}
+        if ek.get("teile") and not _teil_von(b):
+            continue  # nach dem Kassenzettel aufgeteilt (ab 1.7.0): es zählen ihre Teile
         name = txt(b.get("name_eigen") or b.get("gegenpartei"), 80)
         kat = f"{b.get('kategorie') or ''}/{b.get('unterkategorie') or ''}".strip("/")
         posten.append({
@@ -788,7 +810,7 @@ def posten_bauen(quellen: dict[str, Any], sp: dict[str, Any], heute: date) -> li
             "titel": name or txt(b.get("zweck"), 80) or "Buchung", "unter": txt(b.get("zweck"), 140),
             "name": name, "text": _konto_text(b), "kat_konto": kat, "vertrag": str(b.get("vertrag") or ""),
             "vertrag_name": txt(b.get("vertrag_name"), 80), "konto": txt(b.get("konto"), 60), "buchungen": [bid],
-            "bezahlt": datum, **_buchung_mehr(b),
+            "bezahlt": datum, **_buchung_mehr(b), **_bon_felder(b),
         })
 
     fb = quellen.get("fahrtenbuch") if isinstance(quellen.get("fahrtenbuch"), dict) else {}
@@ -822,6 +844,8 @@ def posten_bauen(quellen: dict[str, Any], sp: dict[str, Any], heute: date) -> li
             "name": "", "text": "laden ladestrom", "fb": "e", "monat_fest": mo,
         })
 
+    posten += _einkauf_posten(quellen.get("einkaeufe") or [], ab)
+
     for e in sp.get("eintraege") or []:
         if e["datum"] < ab:
             continue
@@ -840,6 +864,85 @@ def posten_bauen(quellen: dict[str, Any], sp: dict[str, Any], heute: date) -> li
     return posten
 
 
+def _teil_von(b: dict[str, Any]) -> str:
+    """Bei einem Teil einer Buchung (peBs Kontoauszüge ab 1.26.0): die Kennung der ganzen Buchung – sonst leer."""
+    teil = b.get("bon_teil") if isinstance(b.get("bon_teil"), dict) else {}
+    return str(teil.get("von") or "")
+
+
+def _bon_felder(b: dict[str, Any]) -> dict[str, Any]:
+    """Kassenzettel an einer Buchung bzw. einem Teil davon (peBs Kontoauszüge ab 1.26.0): Kennung des Bons, ob es ein
+    Teil ist und wo der Bon im peBs Assistent bzw. in Paperless steht."""
+    ek = b.get("einkauf") if isinstance(b.get("einkauf"), dict) else {}
+    teil = b.get("bon_teil") if isinstance(b.get("bon_teil"), dict) else {}
+    bon = txt(teil.get("bon") or ek.get("id"), 40)
+    if not bon:
+        return {}
+    return {"bon": bon, "bon_teil": bool(teil), "bon_dok": txt(ek.get("dok"), 40),
+            "bon_paperless": ek.get("paperless_id"), "bon_haendler": txt(teil.get("haendler") or ek.get("haendler"), 60)}
+
+
+def einkauf_kategorie(teil: dict[str, Any]) -> str:
+    """Kategorie für Artikel vom Kassenzettel (für Personen): nach ihrer Kategorie im Konto (Drogerie/Koerperpflege →
+    Drogerie & Friseur, Lifestyle/Bekleidung → Kleidung & Schuhe …), sonst nach ihrer Kategorie in peBs Einkäufe
+    (Obst & Gemüse → Lebensmittel & Getränke …), sonst Sonstiges."""
+    return (kategorie_aus_konto(str(teil.get("konto") or ""), NUR_PERSON)
+            or EINKAUF_KATEGORIEN.get(str(teil.get("kategorie") or "")) or KATEGORIE_SONSTIGES)
+
+
+_BON_ID = re.compile(r"^[A-Za-z0-9_.\-]{1,40}$")
+
+
+def _einkauf_posten(bons: list[Any], ab: str) -> list[dict[str, Any]]:
+    """Ab 1.7.0: je Kassenzettel, Person und Kategorie ein Posten mit den Artikeln (peBs Einkäufe, Dienst personen)."""
+    aus: list[dict[str, Any]] = []
+    keys: set[str] = set()
+    for bon in bons or []:
+        if not isinstance(bon, dict) or not _BON_ID.match(str(bon.get("id") or "")):
+            continue
+        datum = datum_iso(bon.get("datum"))
+        if not datum or datum < ab:
+            continue
+        bid = str(bon["id"])
+        haendler = txt(bon.get("haendler"), 60)
+        for pe in bon.get("personen") or []:
+            name = txt(pe.get("name"), 60) if isinstance(pe, dict) else ""
+            if not name:
+                continue
+            je: dict[str, dict[str, Any]] = {}
+            for t in pe.get("teile") or []:
+                betrag = zahl(t.get("betrag")) if isinstance(t, dict) else None
+                if betrag is None or abs(betrag) < 0.005:
+                    continue
+                e = je.setdefault(einkauf_kategorie(t), {"betrag": 0.0, "artikel": [], "konto": [], "namen": [],
+                                                         "von": []})
+                e["betrag"] += betrag
+                e["konto"].append({"kategorie": txt(t.get("konto"), 80), "betrag": betrag})
+                if txt(t.get("name"), 40) and txt(t.get("name"), 40) not in e["namen"]:
+                    e["namen"].append(txt(t.get("name"), 40))
+                for a in t.get("artikel") or []:
+                    if isinstance(a, dict) and txt(a.get("name")) and len(e["artikel"]) < 40:
+                        e["artikel"].append({"name": txt(a.get("name"), 80), "betrag": zahl(a.get("betrag"))})
+                for v in t.get("von") or []:
+                    if txt(v, 20) and txt(v, 20) not in e["von"]:
+                        e["von"].append(txt(v, 20))
+            for kat, e in je.items():
+                key = f"einkauf:{bid}:{slug(name)}:{kat}"
+                if key in keys:  # zwei Namen mit demselben Kürzel – sehr selten
+                    key = f"{key}:{len(keys)}"
+                keys.add(key)
+                namen = [a["name"] for a in e["artikel"]]
+                aus.append({
+                    "key": key, "quelle": "einkauf", "datum": datum, "betrag": r2(e["betrag"]),
+                    "titel": haendler or "Kassenzettel",
+                    "unter": " · ".join(namen[:3]) + (f" (+{len(namen) - 3})" if len(namen) > 3 else ""),
+                    "name": haendler, "text": " ".join([haendler, *namen]), "person": name, "bon": bid,
+                    "dok": txt(bon.get("dok"), 40), "paperless_id": bon.get("paperless_id"), "artikel": e["artikel"],
+                    "ek_kategorie": kat, "ek_konto": e["konto"], "ek_namen": e["namen"], "ek_von": e["von"],
+                })
+    return aus
+
+
 def _aehnlich(a: Any, b: Any) -> bool:
     """Gleicher Name im weiteren Sinn: ein Wort ab 4 Buchstaben steht in beiden (Reifen Muster ↔ REIFEN MUSTER GMBH)."""
     wa = {w for w in norm(a).split() if len(w) >= 4}
@@ -850,8 +953,11 @@ def _aehnlich(a: Any, b: Any) -> bool:
 def _paare_finden(dokumente: list[dict[str, Any]], buchungen: dict[str, dict[str, Any]], zu_dok: dict[str, str]) -> None:
     """Sicherheitsnetz gegen doppelt Gezähltes: Ein Beleg ohne Buchung und eine Buchung ohne Beleg mit genau dem Betrag,
     höchstens PAAR_TAGE auseinander, sind dieselbe Zahlung – wenn es genau eine solche Buchung gibt und der Name passt
-    oder es die einzige Buchung mit diesem Betrag in der Zeit ist."""
-    frei = {bid: b for bid, b in buchungen.items() if bid not in zu_dok and zahl(b.get("betrag")) is not None}
+    oder es die einzige Buchung mit diesem Betrag in der Zeit ist. Ab 1.7.0 ohne Buchungen mit Kassenzettel (und deren
+    Teile): die gehören zu ihrem Bon."""
+    # Buchungen mit Kassenzettel (peBs Kontoauszüge ab 1.26.0) gehören zu ihrem Bon – den verbindet einkauf_abgleichen
+    frei = {bid: b for bid, b in buchungen.items() if bid not in zu_dok and zahl(b.get("betrag")) is not None
+            and not _bon_felder(b)}
     for d in dokumente:
         did = str(d["id"])
         if did in zu_dok.values() or (d.get("kosten") or {}).get("nur_info"):
@@ -1026,6 +1132,8 @@ def _zuordnen_einer(p: dict[str, Any], sp: dict[str, Any], gruppen: list[dict[st
         if _gruppe(alle_gruppen, z.get("gruppe")):
             art = _art(alle_gruppen, z["gruppe"])
             kat = z.get("kategorie") if z.get("kategorie") in KAT else None
+            if not kat and p["quelle"] == "einkauf" and art == ART_PERSON:
+                kat = p.get("ek_kategorie")  # Artikel vom Kassenzettel: ihre Kategorie, auch bei einer anderen Person
             p.update(gruppe=z["gruppe"], kategorie=kat or _kategorie_fuer(p, art) or KATEGORIE_SONSTIGES,
                      von="hand", status="zugeordnet", grund=VON_TEXT["hand"])
             return
@@ -1036,6 +1144,16 @@ def _zuordnen_einer(p: dict[str, Any], sp: dict[str, Any], gruppen: list[dict[st
                      else KATEGORIE_SONSTIGES, von="hand", status="zugeordnet", grund=VON_TEXT["hand"])
         else:
             p.update(status="offen", grund="Die Gruppe des Eintrags gibt es nicht mehr.")
+        return
+    # 1b. ab 1.7.0: Artikel einer Person vom Kassenzettel (peBs Einkäufe) – zur Gruppe dieser Person. Ohne Gruppe für
+    # die Person bleiben sie im Beleg bzw. in der Buchung des Kassenzettels
+    if p["quelle"] == "einkauf":
+        gid = person_gruppe(p.get("person"), gruppen)
+        if gid:
+            p.update(gruppe=gid, kategorie=p.get("ek_kategorie") or KATEGORIE_SONSTIGES, von="einkauf",
+                     status="zugeordnet", grund=f"für {_gruppe(gruppen, gid)['name']} laut Kassenzettel")
+        else:
+            p.update(status="ignoriert", grund=f"keine Gruppe für {p.get('person')}")
         return
     # 2. Fahrtenbuch: Tankungen zum Verbrenner, Ladekosten zum E-Auto
     if p.get("fb"):
@@ -1246,6 +1364,147 @@ def regel_anlegen(sp: dict[str, Any], art: str, wert: str, *, name: str = "", gr
          "gruppe": "" if aus else gruppe, "kategorie": "" if aus else (kategorie or ""), "aus": bool(aus), "zeit": zeit}
     sp["regeln"].append(r)
     return {"ok": True, "regel": r}
+
+
+# ---------------------------------------------------------------- Kassenzettel (ab 1.7.0)
+
+def _dok_zum_bon(doks: tuple[dict[str, Any], dict[str, Any]], bon: str, dok: str = "", paperless: Any = None
+                 ) -> dict[str, Any] | None:
+    """Der Beleg im peBs Assistent zu einem Kassenzettel: gleiche Kennung (ein Bon heißt wie sein Dokument), sonst über
+    Paperless (nachgeholte Bons heißen p<Kennung in Paperless>). doks: Belege nach Kennung und nach Paperless."""
+    nach_id, nach_pl = doks
+    d = nach_id.get(bon) or (nach_id.get(dok) if dok else None)
+    if d is not None:
+        return d
+    if paperless in (None, "") and bon.startswith("p") and bon[1:].isdigit():
+        paperless = bon[1:]
+    return nach_pl.get(str(paperless)) if paperless not in (None, "") else None
+
+
+def _namen_text(namen: list[str]) -> str:
+    return namen[0] if len(namen) == 1 else f"{', '.join(namen[:-1])} und {namen[-1]}" if namen else ""
+
+
+def _anteil_buchung(k: dict[str, Any], artikel: list[dict[str, Any]], bon: dict[str, Any]) -> list[float]:
+    """Wie viel der Artikel für Personen in einer Buchung bzw. einem Teil davon steckt – je Posten „einkauf“. peBs
+    Kontoauszüge verteilt den Betrag der Buchung nach der Aufteilung des Bons auf seine Kategorien im Konto (Artikel
+    ohne eigene Kategorie bleiben in der Kategorie der Buchung): Ein Teil enthält die Artikel seiner Kategorie, anteilig
+    wie die Kartenzahlung; die ganze Buchung alle."""
+    aufteilung = [(str(x.get("kategorie") or ""), zahl(x.get("betrag")) or 0.0) for x in bon.get("aufteilung") or []
+                  if isinstance(x, dict)]
+    gesamt = sum(v for _k, v in aufteilung) or zahl(bon.get("summe")) or 0.0
+    if k.get("bon_teil"):
+        zahlung = abs(zahl(bon.get("buchung_betrag")) or 0.0) or abs(zahl(bon.get("karte")) or 0.0)
+    else:
+        zahlung = abs(k.get("betrag") or 0.0)
+    faktor = min(1.0, zahlung / gesamt) if gesamt > 0 and zahlung > 0 else 1.0
+    if not k.get("bon_teil"):
+        return [float(p["betrag"] or 0.0) * faktor for p in artikel]
+    c = kat_norm(k.get("kat_konto"))
+    rest = sum(v for kat, v in aufteilung if not kat)
+    leer_hier = False  # steckt hier, was ohne eigene Kategorie im Konto ist (Kategorie der Buchung)?
+    if abs(rest) >= 0.005:
+        if c not in {kat_norm(kat) for kat, _v in aufteilung if kat}:
+            leer_hier = True
+        elif zahlung and gesamt:
+            eigen = sum(v for kat, v in aufteilung if kat and kat_norm(kat) == c)
+            ohne, mit = zahlung * eigen / gesamt, zahlung * (eigen + rest) / gesamt
+            leer_hier = abs(abs(k.get("betrag") or 0.0) - mit) < abs(abs(k.get("betrag") or 0.0) - ohne)
+
+    def drin(e: dict[str, Any]) -> bool:
+        return kat_norm(e["kategorie"]) == c if e.get("kategorie") else leer_hier
+
+    return [faktor * sum(zahl(e.get("betrag")) or 0.0 for e in p.get("ek_konto") or [] if drin(e)) for p in artikel]
+
+
+def _kuerzen(p: dict[str, Any], anteile_: list[tuple[str, float]], bon: str) -> None:
+    """Beleg bzw. Buchung eines Kassenzettels um die Artikel für Personen kürzen. Bleibt (fast) nichts übrig, zählt der
+    Posten nicht mehr selbst – Stand „einkauf“ (die Artikel zählen einzeln bei den Personen)."""
+    betrag = p.get("betrag")
+    je: dict[str, float] = {}
+    for name, wert in anteile_:
+        if wert >= 0.005:
+            je[name] = je.get(name, 0.0) + wert
+    abzug = r2(sum(je.values()))
+    if betrag is None or betrag <= 0 or abzug < 0.01:
+        return
+    abzug = min(abzug, float(betrag))
+    namen = [n for n in je if n]
+    p["einkauf_abzug"] = {"betrag": abzug, "vorher": betrag, "personen": namen, "bon": bon}
+    rest = r2(float(betrag) - abzug)
+    if rest < EINKAUF_REST:
+        p.update(status="einkauf", grund=f"die Artikel zählen einzeln bei {_namen_text(namen) or 'den Personen'} "
+                                         "(Kassenzettel)")
+    else:
+        p["betrag"] = rest
+
+
+def einkauf_abgleichen(posten: list[dict[str, Any]], bons: list[dict[str, Any]] | None = None,
+                       gruppen: list[dict[str, Any]] | None = None) -> None:
+    """Ab 1.7.0, nach zuordnen: Jeder Kassenzettel zählt einmal (ändert die Posten). bons: wie peBs Einkäufe, Dienst
+    personen (Aufteilung, Zahlung); gruppen: für die Namen in den Hinweisen.
+
+    1. Beleg und Buchung desselben Kassenzettels sind dieselbe Zahlung – auch wenn peBs Kontoauszüge die Buchung nach
+       den Kategorien der Artikel aufgeteilt hat (dann passen die Beträge nicht mehr zum Beleg): Zählt der Beleg oder
+       ist er ausgeschlossen, sind die Buchung bzw. ihre Teile „doppelt“.
+    2. Artikel einer Person (Posten „einkauf“, zugeordnet oder ausgeschlossen) zählen nur dort: Der Beleg wird um sie
+       gekürzt (nimmt Claude nur einen Teil des Bons, nur um die Artikel der Person, der er gilt), die Buchung anteilig
+       wie die Kartenzahlung, ein Teil der Buchung um die Artikel seiner Kategorie im Konto. Ohne Gruppe für die Person
+       („ignoriert“) bleiben die Artikel, wo sie sind.
+    3. Gilt der Beleg von selbst einer Person (Assistent, Claude – nicht von Hand oder per Regel) und kennt peBs
+       Einkäufe den Kassenzettel, zählen nur dessen Artikel für Personen: Der Rest (für alle) gehört ihr nicht."""
+    info = {str(b.get("id")): b for b in bons or [] if isinstance(b, dict) and b.get("id")}
+    namen_g = {g["id"]: g["name"] for g in gruppen or []}
+    belege = [p for p in posten if p["quelle"] == "dok"]
+    doks = ({p["dok"]: p for p in belege if p.get("dok")},
+            {str(p["paperless_id"]): p for p in belege if p.get("paperless_id") not in (None, "")})
+    konto_je_bon: dict[str, list[dict[str, Any]]] = {}
+    for k in posten:
+        if k["quelle"] == "konto" and k.get("bon"):
+            konto_je_bon.setdefault(k["bon"], []).append(k)
+    for k in (x for liste in konto_je_bon.values() for x in liste):
+        if k["status"] not in ("zugeordnet", "offen"):
+            continue
+        b = info.get(k["bon"]) or {}
+        d = _dok_zum_bon(doks, k["bon"], k.get("bon_dok") or str(b.get("dok") or ""),
+                         k.get("bon_paperless") or b.get("paperless_id"))
+        if d is not None and d["status"] in ("zugeordnet", "aus"):
+            wo = "zählt dort" if d["status"] == "zugeordnet" else "der zählt nicht mit"
+            k.update(status="doppelt", grund=f"dieselbe Zahlung wie der Beleg „{d['titel']}“ – {wo}")
+            # der Beleg zeigt die Zahlung (Sprung in die Kontoauszüge, „bezahlt am“)
+            if k["buchungen"] and k["buchungen"][0] not in d.setdefault("buchungen", []):
+                d["buchungen"].append(k["buchungen"][0])
+            d["bezahlt"] = d.get("bezahlt") or k["datum"]
+    je_bon: dict[str, list[dict[str, Any]]] = {}
+    for p in posten:
+        if p["quelle"] == "einkauf" and p["status"] in ("zugeordnet", "aus") and p.get("bon"):
+            je_bon.setdefault(p["bon"], []).append(p)
+    for bid, artikel in je_bon.items():
+        for p in artikel:  # Name im Hinweis: die Gruppe, in der die Artikel zählen
+            p["_wer"] = namen_g.get(p.get("gruppe") or "") if p["status"] == "zugeordnet" else ""
+        b = info.get(bid) or {}
+        d = _dok_zum_bon(doks, bid, str(b.get("dok") or ""), b.get("paperless_id"))
+        if d is not None and d["status"] in ("zugeordnet", "offen"):
+            liste = artikel
+            if (d.get("kosten") or {}).get("betrag") not in (None, ""):
+                liste = [p for p in artikel if p.get("gruppe") and p["gruppe"] == d.get("gruppe")]
+            _kuerzen(d, [(p["_wer"] or p.get("person") or "", float(p["betrag"] or 0.0)) for p in liste], bid)
+        for k in konto_je_bon.get(bid) or []:
+            if k["status"] in ("zugeordnet", "offen"):
+                anteile_ = _anteil_buchung(k, artikel, b)
+                _kuerzen(k, [(p["_wer"] or p.get("person") or "", v) for p, v in zip(artikel, anteile_)], bid)
+        for p in artikel:
+            p.pop("_wer", None)
+    personen_g = {g["id"] for g in gruppen or [] if ist_person(g)}
+    for bid, b in info.items():
+        d = _dok_zum_bon(doks, bid, str(b.get("dok") or ""), b.get("paperless_id"))
+        if d is None or d["status"] != "zugeordnet" or d.get("gruppe") not in personen_g or \
+                d.get("von") in ("hand", "regel"):
+            continue
+        wer = _namen_text(list((d.get("einkauf_abzug") or {}).get("personen") or []))
+        grund = (f"laut Kassenzettel zählen nur die Artikel für {wer} – der Rest ist für alle" if wer
+                 else "laut Kassenzettel (peBs Einkäufe) ist kein Artikel nur für eine Person")
+        d.update(status="einkauf", grund=grund)
 
 
 # ---------------------------------------------------------------- Verteilen und Auswerten
@@ -1491,6 +1750,10 @@ def _detail(p: dict[str, Any], knoepfe: list[dict[str, Any]], konto_pfad: str) -
         if p.get("gegenpartei") and norm(p["gegenpartei"]) != norm(p.get("titel")):
             angaben.insert(0, ["Empfänger", p["gegenpartei"]])
         text = p.get("zweck") or p.get("unter") or ""
+    ab_ = p.get("einkauf_abzug") or {}
+    if ab_.get("betrag"):
+        wer = _namen_text(list(ab_.get("personen") or [])) or "Personen"
+        angaben.append(["Kassenzettel", f"ohne {_euro(ab_['betrag'])} Artikel für {wer} – die zählen dort"])
     zeile: dict[str, Any] = {"id": p["key"], "datum": p["datum"], "titel": txt(p.get("titel"), 120), "text": text,
                              "betrag": p.get("betrag"), "angaben": [[k, txt(v, 200)] for k, v in angaben if txt(v)]}
     if konto_pfad and p["quelle"] == "konto":
@@ -1725,6 +1988,14 @@ def zuordnungen_fuer_dokumente(posten: list[dict[str, Any]], sp: dict[str, Any],
     aus: dict[str, Any] = {}
     for p in posten:
         if p["quelle"] != "dok" or (ids is not None and p["dok"] not in ids):
+            continue
+        if p["status"] == "einkauf":
+            # ab 1.7.0: alle Artikel des Kassenzettels zählen bei Personen – der Chip nennt sie
+            ab_ = p.get("einkauf_abzug") or {}
+            aus[p["dok"]] = {"key": p["key"], "status": "einkauf", "von": "einkauf", "gruppe": "",
+                             "gruppe_name": _namen_text(list(ab_.get("personen") or [])) or "für alle",
+                             "icon": "mdi:cart-outline", "kategorie": "", "kategorie_name": "Artikel laut Kassenzettel",
+                             "betrag": ab_.get("vorher")}
             continue
         if p["status"] not in ("zugeordnet", "offen", "aus", "fahrtenbuch"):
             continue

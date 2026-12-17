@@ -12,6 +12,7 @@ peBs-Integrationen, mit Summen, Ø pro Monat und Jahr, Diagrammen je Monat und b
 | **peBs Assistent** (ab 1.45.0) | Rechnungen und Belege mit Betrag | Dienst `pebs_assistent.kosten_belege`; Claude ordnet bei der Auswertung zu (Feld `kosten`) |
 | **peBs Kontoauszüge** | Buchungen der passenden Kategorien (Mobilität, Kfz- und Gebäudeversicherung, Steuern, Wohnen/Renovieren …) | Dienst `pebs_kontoauszuege.buchungen`, ab dem Startdatum, ohne Umbuchungen |
 | **Fahrtenbuch** | Tankungen (Verbrenner), Ladekosten je Monat (E-Auto), km je Monat | Dienst `fahrtenbuch.liste` |
+| **peBs Einkäufe** (ab 1.1.0, hier ab 1.7.0) | Artikel vom Kassenzettel, die einer bestimmten Person gelten | Dienst `pebs_einkaeufe.personen` (siehe „Kassenzettel“) |
 | **Eigene Einträge** | bar Bezahltes, „Was gemacht wurde“ ohne Betrag (z. B. Radmuttern nachgezogen, mit km-Stand) | Karte bzw. Dienst `eintrag` |
 
 Die Integration **liest nur** – in den anderen Integrationen ändert sie nichts.
@@ -26,6 +27,10 @@ Die Integration **liest nur** – in den anderen Integrationen ändert sie nicht
   Davor kommen sie aus dem Konto: Tanken zum Fahrzeug, das im Fahrtenbuch der Verbrenner ist, Laden zum E-Auto.
 - Schreiben zu Verträgen, deren Zahlungen als Abbuchungen kommen (Beitragsrechnung mit Lastschrift, Kfz-Steuerbescheid,
   Leasingvertrag), markiert Claude mit `nur_info` – sie stehen ohne Betrag unter „Was gemacht wurde“.
+- ab 1.7.0: Ein **Kassenzettel** und seine Kartenzahlung sind ein Posten – auch wenn peBs Kontoauszüge (ab 1.26.0) die
+  Zahlung nach den Kategorien der Artikel in Teile aufgeteilt hat (die Teile passen im Betrag nicht mehr zum Beleg).
+  Zählt der Beleg, sind Buchung bzw. Teile „doppelt“; zählt er nicht, zählen die Teile selbst. Die ganze, aufgeteilte
+  Buchung zählt nie neben ihren Teilen.
 
 ## Personen (ab 1.3.0)
 
@@ -50,12 +55,41 @@ Namen). Dorthin kommen:
 Personen-Gruppen werden nie „von selbst“ als einzige passende Gruppe, als Knopf unter „Zu entscheiden“ oder als
 Standard einer Kategorie genommen; Fahrzeug und Haus ordnen sich mit Personen-Gruppen genauso zu wie ohne.
 
+## Kassenzettel (ab 1.7.0)
+
+peBs Einkäufe liest jeden Kassenzettel bis zum einzelnen Artikel und weiß, für wen ein Artikel ist (von Claude erkannt,
+von Hand gewählt, wie beim Produkt bisher oder für wen der ganze Bon ist). Artikel, die einer bestimmten Person gelten,
+kommen hierher – je Kassenzettel, Person und Kategorie **ein Posten** mit allen Artikeln und ihren Preisen (Quelle
+`einkauf`, Schlüssel `einkauf:<Bon>:<Person>:<Kategorie>`), in die Gruppe dieser Person. Was für die Familie ist, bleibt
+draußen; ohne Gruppe für die Person auch.
+
+- **Kategorie**: zuerst nach der Kategorie im Konto des Artikels (Drogerie/Koerperpflege → Drogerie & Friseur,
+  Lifestyle/Bekleidung → Kleidung & Schuhe, Gesundheit/Apotheke → Apotheke …), sonst nach der Kategorie in peBs
+  Einkäufe (`const.EINKAUF_KATEGORIEN`: Lebensmittel → **Lebensmittel & Getränke** – neue Kategorie für Personen,
+  ohne Kategorie im Konto, damit Lebensmittel-Buchungen nicht von selbst bei einer Person landen –, Schreibwaren und
+  Bücher → Bildung & Schule, Elektro und Geschenke → Shopping & Online …), sonst Sonstiges.
+- **Nicht doppelt**: Steht derselbe Kassenzettel hier schon als Beleg (peBs Assistent; gefunden über die Kennung des
+  Bons bzw. über Paperless) oder als Buchung, zählt er nur noch **ohne** diese Artikel: der Beleg um alle Artikel für
+  Personen (nimmt Claude nur einen Teil des Bons, um die Artikel der Person, der er gilt), die ganze Buchung anteilig wie
+  die Kartenzahlung, ein Teil der Buchung um die Artikel seiner Kategorie im Konto (Artikel ohne eigene Kategorie stecken
+  im Teil mit der Kategorie der Buchung). Bleibt nichts übrig (unter 5 Cent), verschwindet der Posten (Stand
+  `einkauf`); sonst steht in den Details „ohne … Artikel für …“.
+- **Beleg „für“ eine Person**: Ordnet der Assistent (Claude oder die Person im Dokument) einen Kassenzettel einer Person
+  zu und kennt peBs Einkäufe ihn, zählen bei ihr nur die Artikel, die dort für sie sind – der Rest ist für alle und
+  zählt nicht (Stand `einkauf`). Deshalb liefert peBs Einkäufe auch gelesene Bons ohne Artikel für eine Person. Von Hand
+  oder per Regel zugeordnet bleibt der Beleg, wo er ist (ohne die Artikel, die einzeln zählen).
+- Ein Posten „einkauf“ lässt sich wie jeder andere einer anderen Gruppe zuordnen oder ausschließen – die Artikel zählen
+  dann dort bzw. gar nicht; Beleg und Buchung bleiben ohne sie. Für wen ein Artikel ist, änderst du in peBs Einkäufe.
+- Der Chip am Beleg im peBs Assistent zeigt dann die Personen („Mia · Artikel laut Kassenzettel“); der Sprung von dort
+  öffnet die Artikel hier.
+
 ## Zuordnung
 
 Reihenfolge – das Erste, was passt, gilt:
 
 1. **von Hand** (Karte: „Zuordnung ändern“, „Zählt nicht mit“)
-2. **Fahrtenbuch** (Tankungen → Verbrenner, Ladekosten → E-Auto)
+2. **Fahrtenbuch** (Tankungen → Verbrenner, Ladekosten → E-Auto); ab 1.7.0 davor die **Artikel vom Kassenzettel**
+   (zur Gruppe der Person)
 3. **Claude** bei der Auswertung im Assistenten (`kosten: {gruppe, kategorie, was, km_stand, zeitraum, betrag, nur_info}`
    bzw. `{keine: true}`)
 4. **Regeln** (Vertrag aus peBs Kontoauszüge, Name des Empfängers, Text)
@@ -111,6 +145,9 @@ ansicht: gruppen           # optional: gruppen oder kategorien
   Knopf mit ihrem Namen), **Wenn die Gruppe nicht erkennbar ist** (Standard je Kategorie – nur bei mehreren Gruppen
   einer Art, nicht für Personen), Regeln, Stand der Quellen
 - Gruppe einer Person: Person im Haushalt, Konten (automatisch oder gewählt), welche Kategorien von dort zählen
+- Posten vom Kassenzettel (ab 1.7.0, Symbol Einkaufswagen): in den Details für wen (und woher das kommt), die Artikel mit
+  Preis, die Kategorie in peBs Einkäufe und „Kassenzettel ansehen“ (öffnet ihn in peBs Einkäufe); bei gekürzten Belegen
+  und Buchungen „ohne … Artikel für …“, bei Teilen einer aufgeteilten Kartenzahlung ein Hinweis darauf
 - **Kategorien aus dem Konto** einer Gruppe (ab 1.4.0): einen Teil des Namens tippen (z. B. „Park“) – darunter stehen
   die passenden Kategorien aus peBs Kontoauszüge (alle getippten Wörter, Umlaute egal); Antippen oder ↵ übernimmt eine
   als Chip, ✕ nimmt sie heraus. „schon bei …“ zeigt Kategorien, die eine andere Gruppe schon hat. Namen mit Komma
@@ -130,7 +167,7 @@ ansicht: gruppen           # optional: gruppen oder kategorien
 
 | Dienst | Zweck |
 |---|---|
-| `daten` | alles für die Karte (nur Antwort; ab 1.3.0 mit `haushalt`, `konten` und je Person `konten_aktiv`; ab 1.4.0 mit `kategorien_im_konto` – alle Kategorien aus peBs Kontoauszüge für die Vorschläge) |
+| `daten` | alles für die Karte (nur Antwort; ab 1.3.0 mit `haushalt`, `konten` und je Person `konten_aktiv`; ab 1.4.0 mit `kategorien_im_konto` – alle Kategorien aus peBs Kontoauszüge für die Vorschläge; ab 1.7.0 je Posten `bon`, `artikel`, `einkauf_abzug`, `ek_namen`, `ek_von`, `bon_teil`, `bon_haendler` und in `stand.quellen` der Teil `einkaeufe`) |
 | `aktualisieren` | Quellen jetzt neu lesen |
 | `zuordnen` | `key`/`keys` (bis 500), `gruppe`, `kategorie` – oder `aus`, `zurueck`; mit `regel` (vertrag, name, text) für alle passenden – ab 1.5.0 auch für mehrere `keys`, wenn sie denselben Vertrag bzw. Empfänger haben; `kennzeichen` (merken), `standard` (Standard der Kategorie) |
 | `eintrag` | eigener Eintrag: `datum`, `gruppe`, `kategorie`, `was`, `betrag` (leer = Chronik), `km`, `notiz`, `jahr`; `id` + `loeschen` |
@@ -139,7 +176,7 @@ ansicht: gruppen           # optional: gruppen oder kategorien
 | `notiz` | Notiz an einem Posten (`key`, `text`) |
 | `einstellungen` | `ab` (Startdatum) oder `standard` ({Kategorie: Gruppe}, leer = selbst entscheiden) |
 | `gruppen` | Gruppen und Kategorien für Claude (nur Antwort; holt der Assistent) |
-| `zuordnungen` | Zuordnung je Dokument des Assistenten (nur Antwort; Chip in dessen Karte) |
+| `zuordnungen` | Zuordnung je Dokument des Assistenten (nur Antwort; Chip in dessen Karte; ab 1.7.0 auch Stand `einkauf` mit den Personen als `gruppe_name`) |
 | `assistent_offen`, `assistent_entscheiden` | „Zu entscheiden“ im peBs Assistent |
 
 Sensor `sensor.pebs_kostenaufstellung`: Ausgaben im laufenden Jahr, je Gruppe Summe, Ø pro Monat und €/km in den

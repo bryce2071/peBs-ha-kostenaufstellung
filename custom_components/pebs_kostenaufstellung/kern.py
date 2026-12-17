@@ -21,6 +21,7 @@ from . import logik, quellen
 from .const import (
     ARTEN,
     ASSISTENT_SIGNAL,
+    EINKAEUFE_SIGNAL,
     FAHRTENBUCH_SIGNAL,
     INTERVALL_MIN,
     KARTE_TYP,
@@ -64,7 +65,8 @@ class Kern:
         self.entry = entry
         self.store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
         self.sp: dict[str, Any] = {}
-        self.q: dict[str, Any] = {"konto": [], "dokumente": [], "fahrtenbuch": {}, "konten": [], "haushalt": []}
+        self.q: dict[str, Any] = {"konto": [], "dokumente": [], "fahrtenbuch": {}, "konten": [], "haushalt": [],
+                                  "einkaeufe": []}
         self.konto_namen: list[str] = []  # alle Kategorien in peBs Kontoauszüge (Vorschläge in der Karte)
         self.stand: dict[str, Any] = {"zeit": None, "laeuft": False, "fehler": [], "quellen": {}}
         self.posten: list[dict[str, Any]] = []
@@ -85,7 +87,8 @@ class Kern:
         self._abmelden.append(async_call_later(self.hass, START_VERZOEGERUNG_S, self._zeitplan))
         self._abmelden.append(async_track_time_interval(self.hass, self._zeitplan, timedelta(minutes=INTERVALL_MIN)))
         # Neues in einer Quelle: nur diese neu lesen – gesammelt (der Assistent meldet sich z. B. nach jedem Mailabruf)
-        for signal, teil in ((KONTO_SIGNAL, "konto"), (ASSISTENT_SIGNAL, "dok"), (FAHRTENBUCH_SIGNAL, "fb")):
+        for signal, teil in ((KONTO_SIGNAL, "konto"), (ASSISTENT_SIGNAL, "dok"), (FAHRTENBUCH_SIGNAL, "fb"),
+                             (EINKAEUFE_SIGNAL, "ek")):
             self._abmelden.append(async_dispatcher_connect(
                 self.hass, signal, callback(lambda *_a, t=teil: self._anstossen(t))))
         self._abmelden.append(self.hass.bus.async_listen(KONTO_EREIGNIS, callback(lambda _e: self._anstossen("konto"))))
@@ -121,9 +124,9 @@ class Kern:
     # ------------------------------------------------------------ Lesen und Rechnen
 
     async def aktualisieren(self, grund: str = "hand", teile: set[str] | None = None) -> dict[str, Any]:
-        """Quellen lesen (teile: konto, dok, fb – ohne: alle) und neu rechnen. Läuft schon eine, wird gewartet."""
+        """Quellen lesen (teile: konto, dok, fb, ek – ohne: alle) und neu rechnen. Läuft schon eine, wird gewartet."""
         async with self._sperre:
-            teile = teile or {"konto", "dok", "fb"}
+            teile = teile or {"konto", "dok", "fb", "ek"}
             self.stand["laeuft"] = True
             async_dispatcher_send(self.hass, SIGNAL_NEU)
             fehler: list[str] = []
@@ -158,6 +161,17 @@ class Kern:
                         self.q["dokumente"] = dok["dokumente"]
                     stand["assistent"] = {"da": bool(dok.get("da")), "alt": bool(dok.get("alt")),
                                           "dokumente": len(dok.get("dokumente") or [])}
+                except quellen.QuelleFehler as err:
+                    fehler.append(str(err))
+            if "ek" in teile:
+                # ab 1.7.0: Artikel für Personen von den Kassenzetteln (peBs Einkäufe ab 1.1.0)
+                try:
+                    ek = await quellen.einkaeufe_holen(self.hass, ab)
+                    if ek.get("da") and not ek.get("alt"):
+                        self.q["einkaeufe"] = ek["bons"]
+                    stand["einkaeufe"] = {"da": bool(ek.get("da")), "alt": bool(ek.get("alt")),
+                                          "bons": sum(1 for b in ek.get("bons") or [] if b.get("personen")),
+                                          "gelesen": len(ek.get("bons") or [])}
                 except quellen.QuelleFehler as err:
                     fehler.append(str(err))
             try:
@@ -215,6 +229,7 @@ class Kern:
         posten = logik.posten_bauen(q, sp, heute)
         konten = [k["name"] for k in q.get("konten") or [] if k.get("name")]
         logik.zuordnen(posten, sp, fb.get("seit") or "", logik.person_konten(sp, konten, q.get("haushalt") or []))
+        logik.einkauf_abgleichen(posten, q.get("einkaeufe") or [], sp["gruppen"])
         logik.jahresbeitrag_erkennen(posten)
         posten.sort(key=lambda p: (p["datum"], p["key"]), reverse=True)
         statistik = logik.auswerten(posten, [g for g in sp["gruppen"] if not g.get("aus")], fb, heute,
@@ -247,7 +262,8 @@ class Kern:
                   "grund", "notiz", "dok", "paperless_id", "buchungen", "bezahlt", "km", "kat_konto", "vertrag_name",
                   "zeitraum", "jahr", "aufgaben", "betrag_info", "status_zahlung", "name", "monat_fest", "vorschlag",
                   "kennzeichen", "zweck", "gegenpartei", "umsatzart", "konto_notiz", "bestellung", "google", "belege",
-                  "konto", "person", "person_von", "vertrag")
+                  "konto", "person", "person_von", "vertrag", "bon", "bon_teil", "bon_haendler", "artikel",
+                  "einkauf_abzug", "ek_namen", "ek_von")
         haushalt = self.q.get("haushalt") or self.haushalt()
         kontonamen = self._kontonamen()
         return {
@@ -258,8 +274,10 @@ class Kern:
             "haushalt": haushalt,
             "konten": [{"name": k["name"], "typ": k.get("typ") or ""} for k in self.q.get("konten") or []],
             "arten": [{"id": k, **v} for k, v in ARTEN.items()],
+            # aus_konto (ab 1.7.0): kann aus einer Buchung kommen (Kategorie im Konto oder Stichwörter)
             "kategorien": [{k: x[k] for k in ("id", "name", "icon", "arten")} | {"jaehrlich": bool(x.get("jaehrlich")),
-                           "standard": x["id"] not in STANDARD_NICHT} for x in KATEGORIEN],
+                           "standard": x["id"] not in STANDARD_NICHT,
+                           "aus_konto": bool(x["konto"] or x.get("konto_haupt") or x["woerter"])} for x in KATEGORIEN],
             "posten": [{k: p.get(k) for k in felder if p.get(k) not in (None, "", [], {})} for p in sichtbar],
             "statistik": self.statistik,
             "offen": self.offen_anzahl(),

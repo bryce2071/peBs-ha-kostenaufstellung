@@ -53,6 +53,20 @@
   `zuordnen` mit `regel` auch für mehrere `keys` (`logik.regel_zuordnen`: alle mit demselben Vertrag bzw. Namen, sonst
   Fehler; von Claude/Fahrtenbuch Zugeordnetes – `VOR_REGELN` – bekommt die Wahl von Hand), Meldungen mit Anzahl;
   `daten` liefert `vertrag` mit. Test: `test_kern.test_mehrere_auf_einmal`.
+- Ab 1.7.0 Kassenzettel (peBs Einkäufe): Quelle `einkauf` (`logik._einkauf_posten`, Schlüssel
+  `einkauf:<Bon>:<slug Person>:<Kategorie>`, Kategorie über `einkauf_kategorie` – Kategorie im Konto, sonst
+  `const.EINKAUF_KATEGORIEN`, sonst Sonstiges; neue Kategorie für Personen `lebensmittel` ohne Konto und Stichwörter),
+  zugeordnet in `_zuordnen_einer` direkt nach „von Hand“ (Schritt 1b, `person_gruppe`, sonst „ignoriert“). Danach
+  `einkauf_abgleichen` (in `Kern._rechnen_sync` nach `zuordnen`): Buchungen und Teile mit Bon (`_bon_felder`: `bon`,
+  `bon_teil`, `bon_dok`, `bon_paperless`) werden „doppelt“, wenn der Beleg des Bons zählt oder ausgeschlossen ist
+  (`_dok_zum_bon`: Kennung des Bons = Dokument, sonst Paperless); Posten „einkauf“ (zugeordnet oder aus) kürzen den
+  Beleg bzw. die Buchungen (`_anteil_buchung` – bildet die Aufteilung von peBs Kontoauszüge `einkaeufe.teile_berechnen`
+  nach: Teil = Artikel seiner Kategorie im Konto, „“ = Kategorie der Buchung; ändert sich die Aufteilung dort, hier
+  mitziehen), `einkauf_abzug` am Posten, ganz gedeckt (Rest < `EINKAUF_REST`) → Stand „einkauf“. Teile einer Buchung
+  gehören zum Beleg ihrer ganzen Buchung (`_teil_von`), die aufgeteilte ganze Buchung zählt nie neben ihren Teilen;
+  ein Beleg, der von selbst einer Person gilt (nicht `hand`/`regel`), wird bei bekanntem Bon „einkauf“ (Schritt 3),
+  `_paare_finden` lässt Buchungen mit Bon aus. Stände „einkauf“ und „doppelt“ zeigt die Karte nicht (nur in Details
+  und im Chip des Assistenten). Tests: `tests/test_einkaeufe.py` (erfundene Daten).
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.
@@ -62,6 +76,11 @@
 - **peBs Assistent** (ab 1.45.0): liest `pebs_assistent.kosten_belege` (Felder siehe `logik.kosten_beleg` dort; ab
   Assistent 1.47.0 `person` und `person_von` hand|claude – „“ mit hand = „niemand Bestimmtes“); der Assistent holt `gruppen` für Claude (`kosten_gruppen`, Regeln `KOSTEN_ANLEITUNG` im Assistenten) und `zuordnungen` für den Chip in seiner Karte; „Zu entscheiden“ über `assistent_offen`/`assistent_entscheiden` (Felder `typ: "auswahl"` mit `optionen`). Signal `pebs_assistent_neu` → nur die Dokumente neu lesen.
 - **peBs Kontoauszüge**: `pebs_kontoauszuege.daten` (`kategorien_namen`) und `buchungen` (`kategorie`, `von`, `auswertung`, `ids`, `suche`, Seiten); Felder der Buchung wie `buchungen.kurz` dort (`belege` mit `quelle: pebs_assistent`). Signal `pebs_kontoauszuege_neu`, Ereignis `pebs_kontoauszuege_import`.
+- **peBs Einkäufe** (ab 1.7.0, Einkäufe ab 1.1.0): `pebs_einkaeufe.personen` (`ab`; je Bon `id`, `dok`,
+  `paperless_id`, `datum`, `haendler`, `summe`, `karte`, `buchung`, `buchung_betrag`, `aufteilung`, `personen` mit
+  `teile` je Kategorie und Kategorie im Konto – siehe `logik.personen_fuer_kosten` dort). Signal `pebs_einkaeufe_neu`;
+  der Sprung in deren Karte über `window.pebsEinkaeufe.oeffnen(hass, { bon })`. Ändern sich Felder oder Antwort, hier
+  (`quellen.einkaeufe_holen`, `logik._einkauf_posten`, `logik.einkauf_abgleichen`) mitziehen.
 - **Fahrtenbuch**: `fahrtenbuch.liste` (`namen` e/v, `seit`, `tankungen`, `uebersicht` mit `mg`/`astra` → hier `e`/`v`). Signal `fahrtenbuch_aktualisiert` (kommt oft – 4,5 Minuten gesammelt).
 - Karte: die Bausteine „Rückmeldung beim Speichern“, „Animierter Aktualisieren-Knopf“, „✕ zum Leeren“, „Markieren und kopieren“ und „Weitergeben“ sind dieselben wie in allen peBs-Karten (zuletzt aus peBs Kontoauszüge 1.24.0 übernommen) – Änderungen dort hierher mitziehen.
 

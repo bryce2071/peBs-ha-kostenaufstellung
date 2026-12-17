@@ -8,13 +8,14 @@
  * ansicht: gruppen              # optional: Start-Ansicht (gruppen, kategorien)
  *
  * Alle Daten kommen von der Integration „peBs Kostenaufstellung“ (Dienst pebs_kostenaufstellung.daten); sie liest die
- * Belege aus peBs Assistent, die Buchungen aus peBs Kontoauszüge und Tankungen und Ladekosten aus dem Fahrtenbuch.
+ * Belege aus peBs Assistent, die Buchungen aus peBs Kontoauszüge, Tankungen und Ladekosten aus dem Fahrtenbuch und
+ * (ab 1.7.0) die Artikel je Person von den Kassenzetteln aus peBs Einkäufe.
  * Sprünge aus anderen peBs-Karten: window.pebsKosten.oeffnen(hass, { dokument | key | gruppe }) bzw. ?pebs_kosten=<key>
  * (z. B. dok:d…) oder ?pebs_kosten_gruppe=<Kennung>. Quelle: peBs (MIT-Lizenz)
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.6.0";
+  const VERSION = "1.7.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -28,11 +29,14 @@
   const ROT = "var(--error-color, #db4437)";
   const GRUEN = "var(--success-color, #43a047)";
   const QUELLE_ICON = { dok: "mdi:file-document-outline", konto: "mdi:bank-outline", tank: "mdi:gas-station",
-    laden: "mdi:ev-station", hand: "mdi:pencil-outline" };
+    laden: "mdi:ev-station", hand: "mdi:pencil-outline", einkauf: "mdi:cart-outline" };
   const QUELLE_NAME = { dok: "Beleg (peBs Assistent)", konto: "Buchung (peBs Kontoauszüge)", tank: "Tankung (Fahrtenbuch)",
-    laden: "Ladekosten (Fahrtenbuch)", hand: "Eigener Eintrag" };
+    laden: "Ladekosten (Fahrtenbuch)", hand: "Eigener Eintrag", einkauf: "Kassenzettel (peBs Einkäufe)" };
   const VON_NAME = { hand: "von dir", claude: "von Claude", regel: "per Regel", fahrtenbuch: "Fahrtenbuch",
-    stichwort: "Stichwort", konto: "Kategorie im Konto", name: "Name der Gruppe", einzig: "einzige passende Gruppe", standard: "Standard der Kategorie" };
+    stichwort: "Stichwort", konto: "Kategorie im Konto", name: "Name der Gruppe", einzig: "einzige passende Gruppe", standard: "Standard der Kategorie",
+    person: "Person im Assistenten", konto_person: "Konto der Person", einkauf: "Kassenzettel" };
+  // Woher in peBs Einkäufe die Person eines Artikels kommt
+  const EK_VON = { hand: "von dir gewählt", produkt: "wie bei diesem Produkt", claude: "von Claude erkannt", bon: "für wen der Bon ist" };
 
   // ------------------------------------------------------------------ Hilfen
   const ok = (v) => typeof v === "number" && Number.isFinite(v);
@@ -2757,7 +2761,23 @@
           this._scrollZu = `p:${key}`;
           this._scrollOben = true;
         } else {
-          this._meldungSpaeter = "Dieser Beleg steht hier nicht in der Liste – Tanken und Laden zählt seit seinem Start das Fahrtenbuch; sonst gehört er zu keiner Gruppe oder ist älter als das Startdatum.";
+          // ab 1.7.0: ein Kassenzettel, dessen Artikel einzeln bei Personen zählen – zu den Artikeln springen
+          const dok = key.startsWith("dok:") ? key.slice(4) : "";
+          const ek = dok ? (this._d.posten || []).find((x) => x.quelle === "einkauf" && x.dok === dok && x.status === "zugeordnet") : null;
+          if (ek) {
+            this._jahr = ek.datum.slice(0, 4);
+            this._ansicht = "gruppen";
+            this._suche = "";
+            this._offen.add(`g:${ek.gruppe}`);
+            this._offen.add(`k:${ek.gruppe}:${ek.kategorie}`);
+            this._offen.add(`p:${ek.key}`);
+            this._markiert = ek.key;
+            this._scrollZu = `p:${ek.key}`;
+            this._scrollOben = true;
+            this._meldungSpaeter = "Die Artikel dieses Kassenzettels zählen einzeln bei den Personen, für die sie sind (peBs Einkäufe).";
+          } else {
+            this._meldungSpaeter = "Dieser Beleg steht hier nicht in der Liste – Tanken und Laden zählt seit seinem Start das Fahrtenbuch, ein Kassenzettel zählt über die Artikel für Personen (peBs Einkäufe); sonst gehört er zu keiner Gruppe oder ist älter als das Startdatum.";
+          }
         }
       }
       if (zeichnen) this._darstellen();
@@ -3075,6 +3095,7 @@
       for (const f of st.fehler || []) aus.push(`<div class="hinweis fehler"><ha-icon icon="mdi:alert-outline"></ha-icon><div>${esc(f)}</div></div>`);
       const q = st.quellen || {};
       if (q.assistent?.alt) aus.push(`<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><div>Belege aus dem peBs Assistent kommen ab dessen Version 1.45.0 hierher – bitte den Assistenten im Marketplace aktualisieren.</div></div>`);
+      if (q.einkaeufe?.alt) aus.push(`<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><div>Artikel je Person von den Kassenzetteln kommen ab peBs Einkäufe 1.1.0 hierher – bitte peBs Einkäufe im Marketplace aktualisieren.</div></div>`);
       if (st.zeit && !q.konto?.da && !q.assistent?.da && !q.fahrtenbuch?.da) aus.push(`<div class="hinweis"><ha-icon icon="mdi:information-outline"></ha-icon><div>Keine Quelle gefunden: Die Kostenaufstellung liest peBs Assistent, peBs Kontoauszüge und das Fahrtenbuch. Eigene Einträge gehen trotzdem („+ Eintrag“).</div></div>`);
       return aus.join("");
     }
@@ -3411,6 +3432,11 @@
       </div>`;
     }
 
+    _namenText(namen) {
+      const n = (namen || []).filter(Boolean);
+      return n.length <= 1 ? n[0] || "" : `${n.slice(0, -1).join(", ")} und ${n[n.length - 1]}`;
+    }
+
     _hilfeWahl() {
       return this._hilfe("wahl", "So geht's: mehrere auf einmal zuordnen", [
         "<b>Haken</b> vor einem Posten markiert ihn – so viele du willst, auch in den Gruppen und unter „Zählt nicht mit“. Die Zeile selbst antippen klappt wie bisher die Details auf.",
@@ -3457,6 +3483,9 @@
       if (p.dok && pa?.da?.(this._hass)) links.push(`<button class="link" data-aktion="beleg|${esc(p.dok)}">Beleg im Assistenten öffnen</button>`);
       if ((p.buchungen || []).length) links.push(`<button class="link" data-aktion="konto|${esc(p.key)}">In den Kontoauszügen ansehen</button>`);
       if (p.quelle === "tank" || p.quelle === "laden") links.push(`<button class="link" data-aktion="fahrtenbuch">Im Fahrtenbuch ansehen</button>`);
+      // ab 1.7.0: Kassenzettel in peBs Einkäufe (Artikel je Person, aufgeteilte Buchungen, gekürzte Belege)
+      const bon = p.bon || p.einkauf_abzug?.bon;
+      if (bon && window.pebsEinkaeufe?.da?.(this._hass)) links.push(`<button class="link" data-aktion="einkauf|${esc(bon)}">Kassenzettel ansehen</button>`);
       z.push(zeile("Quelle", `${esc(QUELLE_NAME[p.quelle] || p.quelle)}${links.length ? ` · ${links.join(" · ")}` : ""}`));
       z.push(zeile("Datum", `${esc(datum(p.datum))}${p.bezahlt && p.bezahlt !== p.datum ? ` · bezahlt ${esc(datum(p.bezahlt))}` : ""}${p.status_zahlung && p.quelle === "dok" && !(p.buchungen || []).length ? ` · Zahlung: ${esc(p.status_zahlung)}` : ""}`));
       if (p.betrag !== null && p.betrag !== undefined) {
@@ -3464,6 +3493,17 @@
         z.push(zeile("Betrag", `<b>${esc(eur(p.betrag))}</b>${p.betrag < 0 ? " (Erstattung)" : ""}${zr ? ` · ${zr}` : ""}`));
       } else if (p.betrag_info) {
         z.push(zeile("Betrag", `${esc(eur(p.betrag_info))} laut Schreiben – zählt nicht hier, sondern über die Abbuchungen`));
+      }
+      if (p.einkauf_abzug) {
+        const ab = p.einkauf_abzug;
+        z.push(zeile("Kassenzettel", `ohne ${esc(eur(ab.betrag))} Artikel für ${esc(this._namenText(ab.personen) || "Personen")} – die zählen dort einzeln${ok(ab.vorher) ? ` <span class="klein">(ganz ${esc(eur(ab.vorher))})</span>` : ""}`));
+      }
+      if (p.quelle === "einkauf") {
+        if (p.person) z.push(zeile("Für", `${esc(p.person)}${(p.ek_von || []).length ? ` <span class="klein">(${esc(p.ek_von.map((v) => EK_VON[v] || v).join(", "))})</span>` : ""}`));
+        if ((p.artikel || []).length) z.push(zeile("Artikel", p.artikel.map((a) => `${esc(a.name)}${ok(a.betrag) ? ` <span class="klein">${esc(eur(a.betrag))}</span>` : ""}`).join("<br>")));
+        if ((p.ek_namen || []).length) z.push(zeile("In peBs Einkäufe", esc(p.ek_namen.join(", "))));
+      } else if (p.bon_teil) {
+        z.push(zeile("Kassenzettel", `Teil der Kartenzahlung${p.bon_haendler ? ` bei ${esc(p.bon_haendler)}` : ""} – peBs Kontoauszüge hat sie nach den Kategorien der Artikel aufgeteilt`));
       }
       if (p.km) z.push(zeile("km-Stand", esc(zahlF(p.km))));
       if (p.gegenpartei && p.gegenpartei !== p.titel) z.push(zeile("Empfänger", esc(p.gegenpartei)));
@@ -3615,8 +3655,10 @@
     }
 
     // ------------------------------------------------------------------ Personen (ab 1.3.0)
-    _personKategorien() {
-      return (this._d?.kategorien || []).filter((k) => (k.arten || []).length === 1 && k.arten[0] === "person");
+    // nurKonto: nur Kategorien, die aus einer Buchung kommen können (ab 1.7.0 nicht „Lebensmittel & Getränke“ – die gibt
+    // es für eine Person nur vom Kassenzettel)
+    _personKategorien(nurKonto = false) {
+      return (this._d?.kategorien || []).filter((k) => (k.arten || []).length === 1 && k.arten[0] === "person" && (!nurKonto || k.aus_konto !== false));
     }
 
     _haushalt() {
@@ -3637,18 +3679,18 @@
       const konten = (this._d?.konten || []).map((k) => k.name);
       const auto = w.konten_auto !== false;
       const autoListe = this._kontenAuto(person);
-      const kats = this._personKategorien();
+      const kats = this._personKategorien(true);
       const gewaehlt = new Set(w.konto_kategorien || []);
       return `<div class="feld">
           <label><span>Person im Haushalt</span><select data-f="person" data-neu="1">${namen.length ? "" : `<option value="">– keine Personen in Home Assistant –</option>`}${namen.map((n) => `<option value="${esc(n)}" ${n === person ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
         </div>
-        <div class="klein">Belege, die der peBs Assistent dieser Person zuordnet („für ${esc(person || "…")}“), kommen von selbst hierher – mit Arzt, Zahnarzt, Kleidung, Mittagessen &amp; Co.</div>
+        <div class="klein">Belege, die der peBs Assistent dieser Person zuordnet („für ${esc(person || "…")}“), kommen von selbst hierher – mit Arzt, Zahnarzt, Kleidung, Mittagessen &amp; Co. Ebenso die Artikel, die laut peBs Einkäufe für sie sind (Kassenzettel).</div>
         <h4><ha-icon icon="mdi:credit-card-outline"></ha-icon>Konten dieser Person</h4>
         <label class="haken"><input type="checkbox" data-f="konten_auto" data-neu="1" ${auto ? "checked" : ""}>Automatisch: Konten mit nur ihrem Namen${auto ? ` – ${autoListe.length ? esc(autoListe.join(", ")) : "keins gefunden"}` : ""}</label>
         ${auto ? "" : konten.length ? `<div class="wahl-liste">${konten.map((k) => `<label class="haken"><input type="checkbox" data-fl="konten" value="${esc(k)}" ${(w.konten || []).includes(k) ? "checked" : ""}>${esc(k)}</label>`).join("")}</div>` : `<div class="klein">peBs Kontoauszüge meldet keine Konten.</div>`}
         <h4><ha-icon icon="mdi:tag-multiple-outline"></ha-icon>Was von diesen Konten zählt</h4>
         <div class="wahl-liste">${kats.map((k) => `<label class="haken"><input type="checkbox" data-fl="konto_kategorien" value="${esc(k.id)}" ${gewaehlt.has(k.id) ? "checked" : ""}><ha-icon icon="${esc(k.icon)}"></ha-icon>${esc(k.name)}</label>`).join("")}</div>
-        <div class="klein">Lebensmittel, Urlaub, Tanken oder Wohnen auf der eigenen Karte gelten meist allen – die zählen nie bei einer Person. Gemeinschaftskonten auch nicht: Was von dort für eine Person war, kommt über den Beleg im Assistenten.</div>`;
+        <div class="klein">Lebensmittel, Urlaub, Tanken oder Wohnen auf der eigenen Karte gelten meist allen – diese Buchungen zählen nie bei einer Person (Lebensmittel für sie kommen über den Kassenzettel). Gemeinschaftskonten auch nicht: Was von dort für eine Person war, kommt über den Beleg im Assistenten oder den Kassenzettel in peBs Einkäufe.</div>`;
     }
 
     // Personen im Haushalt (Home Assistant) ohne eigene Gruppe – für die Knöpfe „+ Name“ im Zahnrad
@@ -3658,10 +3700,12 @@
     }
 
     _personInfoHtml(g) {
-      const kats = this._personKategorien();
+      const kats = this._personKategorien(true);
       const zaehlt = Array.isArray(g.konto_kategorien) ? kats.filter((k) => g.konto_kategorien.includes(k.id)) : kats;
       const konten = g.konten_aktiv || [];
-      return `<div class="person-info"><ha-icon icon="mdi:account-outline"></ha-icon><div>Belege „für ${esc(g.person || g.name)}“ aus dem peBs Assistent${konten.length ? ` und vom Konto ${esc(konten.join(", "))}` : ""}.${konten.length && zaehlt.length < kats.length ? ` Von den Konten zählen nur: ${esc(zaehlt.map((k) => k.name).join(", ") || "nichts")}.` : ""}</div></div>`;
+      const ek = this._d?.stand?.quellen?.einkaeufe;
+      const woher = [`Belege „für ${esc(g.person || g.name)}“ aus dem peBs Assistent`, ek?.da && !ek?.alt ? "Artikel vom Kassenzettel (peBs Einkäufe)" : "", konten.length ? `vom Konto ${esc(konten.join(", "))}` : ""].filter(Boolean);
+      return `<div class="person-info"><ha-icon icon="mdi:account-outline"></ha-icon><div>${woher.length > 1 ? `${woher.slice(0, -1).join(", ")} und ${woher[woher.length - 1]}` : woher[0]}.${konten.length && zaehlt.length < kats.length ? ` Von den Konten zählen nur: ${esc(zaehlt.map((k) => k.name).join(", ") || "nichts")}.` : ""}</div></div>`;
     }
 
     // ------------------------------------------------------------------ Kategorien aus dem Konto: tippen, Vorschlag antippen
@@ -3828,13 +3872,14 @@
         ${quelle(q.assistent?.da && !q.assistent?.alt, `peBs Assistent: ${q.assistent?.alt ? "zu alt (ab 1.45.0)" : q.assistent?.da ? `${zahlF(q.assistent.dokumente || 0)} Belege mit Betrag` : "nicht eingerichtet"}`)}
         ${quelle(q.konto?.da, `peBs Kontoauszüge: ${q.konto?.da ? `${zahlF(q.konto.buchungen || 0)} Buchungen aus ${zahlF(q.konto.kategorien || 0)} passenden Kategorien${q.konto.personen_konten ? ` und ${zahlF(q.konto.personen_konten)} ${q.konto.personen_konten === 1 ? "Konto" : "Konten"} von Personen` : ""}` : "nicht eingerichtet"}`)}
         ${quelle(q.fahrtenbuch?.da, `Fahrtenbuch: ${q.fahrtenbuch?.da ? `${zahlF(q.fahrtenbuch.tankungen || 0)} Tankungen, Daten seit ${datum(q.fahrtenbuch.seit)}` : "nicht eingerichtet"}`)}
+        ${quelle(q.einkaeufe?.da && !q.einkaeufe?.alt, `peBs Einkäufe: ${q.einkaeufe?.alt ? "zu alt (ab 1.1.0)" : q.einkaeufe?.da ? `${zahlF(q.einkaeufe.bons || 0)} Kassenzettel mit Artikeln für Personen${ok(q.einkaeufe.gelesen) && q.einkaeufe.gelesen > (q.einkaeufe.bons || 0) ? ` (von ${zahlF(q.einkaeufe.gelesen)} gelesenen)` : ""}` : "nicht eingerichtet"}`)}
         <div class="klein">Version ${esc(d.version || VERSION)} · Karte ${VERSION}</div>
         ${this._hilfe("einst", "So funktioniert's", [
           "<b>Zählen ab</b>: Ältere Buchungen und Belege bleiben draußen (Standard: 1. Januar des Vorjahrs).",
           "<b>Gruppen</b>: Fahrzeuge, Haus oder alles andere, wofür du Kosten sammeln willst (z. B. ein Rechtsstreit). Fahrzeuge aus dem Fahrtenbuch bekommen Tankungen bzw. Ladekosten von selbst. <b>Stichwörter</b> (Kennzeichen, Vertragsnummer) ordnen Buchungen und Belege mit diesem Text der Gruppe zu – ein Kennzeichen in jeder Schreibweise („AB-CD 123“ = „AB CD 1 23“). Ausgeblendete Gruppen behalten ihre Zuordnungen.",
           "<b>Kategorien aus dem Konto</b> (neu in 1.4): Im Feld einer Gruppe einen Teil des Namens tippen, z. B. „Park“ – darunter erscheinen die passenden Kategorien aus peBs Kontoauszüge. Antippen übernimmt eine als Chip (✕ nimmt sie wieder heraus), ↵ die erste bzw. die mit ↓/↑ gewählte. Buchungen dieser Kategorien kommen zu der Gruppe, wenn weder du, Claude, eine Regel noch ein Stichwort etwas anderes sagen. „schon bei …“ heißt: Eine andere Gruppe hat die Kategorie auch – dann ist die Zuordnung nicht eindeutig. Namen mit Komma (z. B. „KFZ Finanzierung, Leasing“) gehen jetzt auch.",
           "<b>Wenn die Gruppe nicht erkennbar ist</b> (neu in 1.1): je Kategorie ein Standard, z. B. Parken & Maut → ein Auto. Gilt nur, wenn weder Claude noch Regel, Kennzeichen, Name oder Vertrag etwas sagen. Verträge (Leasing, Versicherung, Kfz-Steuer) haben keinen Standard – sie gehören zu genau einem Fahrzeug.",
-          `<b>Personen</b> (neu in 1.3): je Person im Haushalt eine Gruppe – angelegt aus den Personen in Home Assistant, weitere über die Knöpfe mit dem Namen neben „+ Gruppe“. Dorthin kommen die Belege, die der peBs Assistent dieser Person zuordnet (dort im Dokument unter „Für“ änderbar), und die Buchungen ihrer eigenen Konten (Kreditkarte, PayPal …) – beides nur mit Kategorien für Personen: ${esc(this._personKategorien().map((k) => k.name).join(", "))}. An eine Person adressierte Haushaltsrechnungen (Strom, Versicherung des Hauses …) zählen nicht bei ihr, Gemeinschaftskonten auch nicht. Welche Konten und welche Kategorien von dort zählen, stellst du bei der Gruppe ein (Stift); eine einzelne Buchung nimmst du mit „Zählt nicht mit“ heraus.`,
+          `<b>Personen</b> (neu in 1.3): je Person im Haushalt eine Gruppe – angelegt aus den Personen in Home Assistant, weitere über die Knöpfe mit dem Namen neben „+ Gruppe“. Dorthin kommen die Belege, die der peBs Assistent dieser Person zuordnet (dort im Dokument unter „Für“ änderbar), die Buchungen ihrer eigenen Konten (Kreditkarte, PayPal …) – beides nur mit Kategorien für Personen – und (neu in 1.7) die Artikel, die laut peBs Einkäufe für sie sind. Kategorien für Personen: ${esc(this._personKategorien().map((k) => k.name).join(", "))}. An eine Person adressierte Haushaltsrechnungen (Strom, Versicherung des Hauses …) zählen nicht bei ihr, Gemeinschaftskonten auch nicht. Welche Konten und welche Kategorien von dort zählen, stellst du bei der Gruppe ein (Stift); eine einzelne Buchung nimmst du mit „Zählt nicht mit“ heraus.`,
           "<b>Regeln</b> entstehen, wenn du „auch künftig“ ankreuzt oder im Assistenten einen Vertrag zuordnest; sie gelten für alle passenden Posten, auch rückwirkend. Löschen nimmt die Zuordnung zurück.",
         ])}
       </div>`;
@@ -3893,7 +3938,7 @@
       return this._hilfe("allgemein", "Wichtig zu wissen", [
         "Hier stehen alle Ausgaben je <b>Gruppe</b> (Fahrzeug, Haus …) und <b>Kategorie</b> (Benzin, Laden, Leasing, Versicherung, Kfz-Steuer, Werkstatt, Reifen, TÜV, Handwerker …) – mit Summen, Ø pro Monat und Jahr und bei Fahrzeugen den Kosten je km.",
         "<b>Woher:</b> Belege aus dem peBs Assistent (Rechnungen), Buchungen aus peBs Kontoauszüge, Tankungen und Ladekosten aus dem Fahrtenbuch – dazu eigene Einträge. Die Kostenaufstellung liest nur, sie ändert dort nichts.",
-        "<b>Einmal gezählt:</b> Rechnung und Abbuchung derselben Zahlung sind ein Posten (Zahlungsabgleich des Assistenten; sonst gleicher Betrag, höchstens 14 Tage auseinander, ähnlicher Name). Tank- und Ladebuchungen zählen, seit es das Fahrtenbuch gibt, nur dort; davor kommen sie aus dem Konto (Tanken zum Verbrenner, Laden zum E-Auto).",
+        "<b>Einmal gezählt:</b> Rechnung und Abbuchung derselben Zahlung sind ein Posten (Zahlungsabgleich des Assistenten; sonst gleicher Betrag, höchstens 14 Tage auseinander, ähnlicher Name). Tank- und Ladebuchungen zählen, seit es das Fahrtenbuch gibt, nur dort; davor kommen sie aus dem Konto (Tanken zum Verbrenner, Laden zum E-Auto). Ein Kassenzettel und seine Kartenzahlung sind ebenfalls ein Posten – auch wenn peBs Kontoauszüge die Zahlung nach den Kategorien der Artikel aufgeteilt hat.",
         "<b>Zuordnung:</b> Claude ordnet neue Belege bei der Auswertung im Assistenten zu. Dazu Regeln, Stichwörter der Gruppen (auch Kennzeichen), der Name der Gruppe im Vertrag („Leasing XY“), die Kategorie im Konto und der Standard je Kategorie. Was typisch für eine Gruppe ist, aber unklar bleibt (z. B. Parken bei zwei Autos), steht im Assistenten unter „Zu entscheiden“ – Zahlungen eines Vertrags oder Empfängers zusammen, mit einem Knopf je Fahrzeug.",
         "<b>Details zum Zuordnen</b> (neu in 1.2): Im Assistenten zeigt jeder Eintrag unter „Kosten zuordnen“ seine Zahlungen einzeln – Datum, Betrag, ganzer Verwendungszweck, Konto, Kategorie, Vertrag, gekaufte Artikel – mit Knöpfen je Zahlung (nur diese) und „In den Kontoauszügen ansehen“. „Alle → …“ ordnet alle Zahlungen des Eintrags zu. Hier in der Karte stehen dieselben Angaben in den Details eines Postens.",
         "<b>Kennzeichen lernen</b> (neu in 1.1): Steht in einer Zahlung genau ein Kennzeichen (Kfz-Versicherung, Kfz-Steuer), merkt sich die Gruppe es beim Zuordnen – alle anderen Zahlungen damit kommen dann von selbst richtig.",
@@ -3901,6 +3946,7 @@
         "<b>Antippen</b>: Gruppe → Kategorien → Posten mit Quelle, Zuordnung, Notiz, Links zum Beleg und zu den Kontoauszügen. „Zuordnung ändern“ geht immer; „auch künftig“ macht eine Regel daraus. „Zählt nicht mit“ nimmt einen Posten heraus.",
         "<b>Mehrere auf einmal</b> (neu in 1.5): Vor jedem Posten steht ein Haken, über jeder Liste „Alle markieren“. In „Ohne Gruppe“ und „Zählt nicht mit“ gibt es dazu eine eigene Suche – tippen, „Alle markieren“, und unten in der mitlaufenden Leiste Gruppe wählen und zuordnen (auch „Zählt nicht mit“ für alle). Mehr dazu in „Ohne Gruppe“ unter „So geht's“.",
         "<b>Erledigt notieren</b> (in jeder Gruppe): Einträge ohne Betrag, etwa „Radmuttern nachgezogen“ mit km-Stand. Erledigte Aufgaben aus Belegen stehen dort von selbst.",
+        "<b>Kassenzettel</b> (neu in 1.7): Artikel, die laut peBs Einkäufe für eine bestimmte Person sind, zählen in deren Gruppe – je Kassenzettel und Kategorie ein Posten mit allen Artikeln (Drogerie & Friseur, Kleidung & Schuhe, Lebensmittel & Getränke …). Was für die Familie ist, bleibt draußen. Steht derselbe Kassenzettel hier schon als Beleg oder Buchung, zählt der nur noch ohne diese Artikel („ohne … Artikel für …“ in den Details); gehen alle Artikel an Personen, verschwindet er ganz. Ordnet der Assistent den Beleg selbst einer Person zu, zählen bei ihr nur die Artikel, die laut Kassenzettel für sie sind – der Rest ist für alle (von dir zugeordnet bleibt er bei ihr). Für wen ein Artikel ist, änderst du in peBs Einkäufe („Kassenzettel ansehen“) – hier geht „Zuordnung ändern“ oder „Zählt nicht mit“ wie bei jedem Posten.",
         "<b>Ansicht bleibt stehen (neu in 1.6):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
       ]);
     }
@@ -3996,6 +4042,11 @@
       if (!ok1) this._meldung("Der peBs Assistent ist auf keinem Dashboard zu finden.", true);
     }
 
+    async _a_einkauf(bon) {
+      const ok1 = await window.pebsEinkaeufe?.oeffnen?.(this._hass, { bon });
+      if (!ok1) this._meldung("Die Karte von peBs Einkäufe ist auf keinem Dashboard zu finden.", true);
+    }
+
     async _orte() {
       if (this._orteCache && Date.now() - this._orteCache.zeit < 5 * 60000) return this._orteCache.wert;
       const wert = await this._hass.callWS({ type: `${DOMAIN}/ort` });
@@ -4063,7 +4114,7 @@
 
     _a_gruppeForm(gid, ort) {
       const g = gid ? this._gruppe(gid) : null;
-      const pk = this._personKategorien().map((k) => k.id);
+      const pk = this._personKategorien(true).map((k) => k.id);
       this._form = { art: "gruppe", key: gid || "", ort: ort || (gid ? "gruppe" : "einst"), werte: g ? { name: g.name, art: g.art, icon: g.icon, fahrtenbuch: g.fahrtenbuch || "",
         stichwoerter: (g.stichwoerter || []).join(", "), konto: [...(g.konto || [])], konto_suche: "", notiz: g.notiz || "", aus: !!g.aus,
         person: g.person || g.name, konten_auto: g.konten_auto !== false, konten: [...(g.konten_auto === false ? g.konten || [] : g.konten_aktiv || [])],
@@ -4241,7 +4292,7 @@
         stichwoerter: w.stichwoerter || "", konto: Array.isArray(w.konto) ? [...w.konto] : String(w.konto || ""), notiz: w.notiz || "", aus: !!w.aus };
       if (w.art === "person") {
         // Person (ab 1.3.0): Name im Haushalt, Konten (automatisch oder gewählt), Kategorien aus den Konten (alle = null)
-        const alle = this._personKategorien().map((k) => k.id);
+        const alle = this._personKategorien(true).map((k) => k.id);
         const kats = (w.konto_kategorien || []).filter((k) => alle.includes(k));
         Object.assign(daten, { person: (w.person || w.name || "").trim(), konten_auto: w.konten_auto !== false,
           konten: w.konten_auto !== false ? [] : [...(w.konten || [])],

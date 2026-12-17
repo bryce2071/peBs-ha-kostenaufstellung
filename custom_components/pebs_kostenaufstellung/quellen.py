@@ -7,6 +7,8 @@
   Kategorien (Teil „kategorien_namen“) für die Vorschläge in der Karte.
 - peBs Assistent (ab 1.45.0): ``pebs_assistent.kosten_belege`` – ausgewertete Dokumente mit Betrag bzw. Feld „kosten“.
 - Fahrtenbuch: ``fahrtenbuch.liste`` – Namen der Fahrzeuge, Tankungen, je Monat km und Ladekosten.
+- peBs Einkäufe (ab 1.1.0, hier ab 1.7.0): ``pebs_einkaeufe.personen`` – je Kassenzettel die Artikel, die einer Person
+  gelten, mit Aufteilung und Zahlung (für das Kürzen von Beleg und Buchung desselben Bons).
 Fehlt eine Integration, bleibt ihr Teil leer; die anderen laufen weiter.
 """
 
@@ -22,6 +24,8 @@ from . import logik
 from .const import (
     ASSISTENT_DIENST,
     ASSISTENT_DOMAIN,
+    EINKAEUFE_DIENST,
+    EINKAEUFE_DOMAIN,
     FAHRTENBUCH_DIENST,
     FAHRTENBUCH_DOMAIN,
     KONTO_DIENST,
@@ -109,6 +113,14 @@ async def dokumente_holen(hass: HomeAssistant, ab: str) -> dict[str, Any]:
         return {"da": hass.services.has_service(ASSISTENT_DOMAIN, "offene_dokumente"), "alt": True, "dokumente": []}
     r = await _dienst(hass, ASSISTENT_DOMAIN, ASSISTENT_DIENST, {"ab": ab}) or {}
     return {"da": True, "dokumente": [d for d in r.get("dokumente") or [] if isinstance(d, dict)]}
+
+
+async def einkaeufe_holen(hass: HomeAssistant, ab: str) -> dict[str, Any]:
+    """Kassenzettel mit Artikeln für Personen – alt: peBs Einkäufe ist da, aber vor 1.1.0 (ohne Dienst personen)."""
+    if not hass.services.has_service(EINKAEUFE_DOMAIN, EINKAEUFE_DIENST):
+        return {"da": hass.services.has_service(EINKAEUFE_DOMAIN, "daten"), "alt": True, "bons": []}
+    r = await _dienst(hass, EINKAEUFE_DOMAIN, EINKAEUFE_DIENST, {"ab": ab}) or {}
+    return {"da": True, "bons": [b for b in r.get("bons") or [] if isinstance(b, dict)]}
 
 
 async def fahrtenbuch_holen(hass: HomeAssistant) -> dict[str, Any]:
