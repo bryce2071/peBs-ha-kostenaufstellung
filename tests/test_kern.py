@@ -1,0 +1,136 @@
+"""Ablauf in (nachgebildetem) Home Assistant: Einrichten, Quellen lesen, Dienste, Entscheidungen."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+import ha_attrappe
+
+from custom_components import pebs_kostenaufstellung as paket
+from custom_components.pebs_kostenaufstellung import config_flow, sensor
+from custom_components.pebs_kostenaufstellung.const import DOMAIN, KARTE_URL
+
+
+def _lauf(koroutine: Any) -> Any:
+    return asyncio.run(koroutine)
+
+
+async def _einrichten(hass: Any) -> Any:
+    assert await paket.async_setup(hass, {})
+    entry = ha_attrappe.ConfigEntry(hass)
+    hass.config_entries.eintraege[DOMAIN] = [entry]
+    assert await paket.async_setup_entry(hass, entry)
+    return entry
+
+
+async def _dienst(hass: Any, name: str, daten: dict[str, Any] | None = None) -> Any:
+    return await hass.services.async_call(DOMAIN, name, daten or {}, blocking=True, return_response=True)
+
+
+def test_einrichten_lesen_und_dienste(hass: Any) -> None:
+    async def ablauf() -> None:
+        entry = await _einrichten(hass)
+        kern = entry.runtime_data
+        assert KARTE_URL in hass.extra_js
+        # vor dem ersten Lesen: noch keine Gruppen
+        assert kern.sp["gruppen"] == []
+        erg = await _dienst(hass, "aktualisieren")
+        assert erg["ok"], erg
+        assert [g["name"] for g in kern.sp["gruppen"]] == ["Benziner", "Stromer", "Haus"]
+        d = await _dienst(hass, "daten")
+        assert d["offen"] >= 5 and d["statistik"]["jahre"][0] == "2026"
+        keys = {p["key"] for p in d["posten"]}
+        assert "dok:d1" in keys and "konto:b5" not in keys  # im Fahrtenbuch gezählt: nicht in der Liste
+        # Kontoauszüge: nur passende Kategorien gelesen, nicht der Supermarkt
+        gelesen = {a[2].get("kategorie") for a in hass.services.aufrufe if a[1] == "buchungen"}
+        assert "Lebensmittel/Supermarkt" not in gelesen and "Mobilitaet/Tanken" in gelesen
+        # Zu entscheiden für den Assistenten
+        offen = await _dienst(hass, "assistent_offen", {"mit_verworfen": True})
+        assert offen["ok"] and offen["gruppen"][0]["key"] == "zuordnen"
+        ids = [e["id"] for e in offen["gruppen"][0]["eintraege"]]
+        assert "v:v_leasing" in ids
+        r = await _dienst(hass, "assistent_entscheiden", {"gruppe": "zuordnen", "id": "v:v_leasing",
+                                                          "aktion": "zuordnen",
+                                                          "werte": {"gruppe": "Stromer", "kategorie": ""}})
+        assert r["ok"], r
+        d = await _dienst(hass, "daten")
+        b1 = next(p for p in d["posten"] if p["key"] == "konto:b1")
+        assert b1["gruppe"] == "g_stromer" and b1["kategorie"] == "leasing" and b1["von"] == "regel"
+        # Zuordnung von Hand, Notiz, eigener Eintrag, Gruppe
+        assert (await _dienst(hass, "zuordnen", {"key": "konto:b7", "gruppe": "Benziner"}))["ok"]
+        assert (await _dienst(hass, "notiz", {"key": "konto:b7", "text": "Bremsen vorne"}))["ok"]
+        e = await _dienst(hass, "eintrag", {"gruppe": "Benziner", "was": "Radmuttern nachgezogen", "km": 81650})
+        assert e["ok"], e
+        g = await _dienst(hass, "gruppe", {"name": "Fahrrad", "art": "fahrzeug"})
+        assert g["ok"] and g["gruppe"]["id"] == "g_fahrrad"
+        await hass.warten()
+        d = await _dienst(hass, "daten")
+        b7 = next(p for p in d["posten"] if p["key"] == "konto:b7")
+        assert b7["notiz"] == "Bremsen vorne" and b7["von"] == "hand"
+        assert any(p["key"] == e["key"] for p in d["posten"])
+        # für den Assistenten: Gruppen (Claude) und Zuordnungen (Chip in der Karte)
+        gr = await _dienst(hass, "gruppen")
+        assert "Fahrrad" in [x["name"] for x in gr["gruppen"]]
+        z = await _dienst(hass, "zuordnungen", {"dokumente": ["d1"]})
+        assert z["dokumente"]["d1"]["gruppe_name"] == "Benziner"
+        # Regel als Dienst: alles mit Vertrag ausschließen
+        r = await _dienst(hass, "zuordnen", {"key": "konto:b3", "regel": "vertrag", "aus": True})
+        assert r["ok"], r
+        d = await _dienst(hass, "daten")
+        assert next(p for p in d["posten"] if p["key"] == "konto:b3")["status"] == "aus"
+        # Einstellungen: ab in der Zukunft geht nicht
+        assert not (await _dienst(hass, "einstellungen", {"ab": "2099-01-01"}))["ok"]
+        assert (await _dienst(hass, "einstellungen", {"ab": "2026-06-01"}))["ok"]
+        await hass.warten()
+        # gespeichert
+        assert hass.speicher[DOMAIN]["einstellungen"]["ab"] == "2026-06-01"
+        # Sensor
+        s = sensor.KostenSensor(entry)
+        assert s.native_value and s.extra_state_attributes["gruppen"][0]["name"] == "Benziner"
+        kern.async_stop()
+
+    _lauf(ablauf())
+
+
+def test_ohne_quellen(hass: Any) -> None:
+    async def ablauf() -> None:
+        leer = ha_attrappe.FakeHass()
+        entry = await _einrichten(leer)
+        erg = await _dienst(leer, "aktualisieren")
+        assert erg["ok"]
+        assert [g["name"] for g in entry.runtime_data.sp["gruppen"]] == ["Haus"]
+        d = await _dienst(leer, "daten")
+        assert d["posten"] == [] and d["offen"] == 0
+        entry.runtime_data.async_stop()
+
+    _lauf(ablauf())
+
+
+def test_quelle_meldet_sich(hass: Any) -> None:
+    async def ablauf() -> None:
+        entry = await _einrichten(hass)
+        kern = entry.runtime_data
+        await _dienst(hass, "aktualisieren")
+        hass.services.aufrufe.clear()
+        ha_attrappe.async_dispatcher_send(hass, "pebs_assistent_neu")
+        assert "dok" in kern._nachlauf
+        ha_attrappe.async_dispatcher_send(hass, "pebs_assistent_neu")  # gesammelt: nur einmal geplant
+        verzoegerung, aktion = hass.geplant[-1]
+        await aktion()
+        dienste = {a[1] for a in hass.services.aufrufe}
+        assert "kosten_belege" in dienste and "liste" not in dienste  # nur der Assistent neu gelesen
+        kern.async_stop()
+
+    _lauf(ablauf())
+
+
+def test_einrichtung_einmal() -> None:
+    async def ablauf() -> None:
+        f = config_flow.KostenaufstellungFlow()
+        assert (await f.async_step_user())["type"] == "form"
+        assert (await f.async_step_user({}))["type"] == "create_entry"
+        f.vorhanden = [object()]
+        assert (await f.async_step_user())["reason"] == "single_instance_allowed"
+
+    _lauf(ablauf())

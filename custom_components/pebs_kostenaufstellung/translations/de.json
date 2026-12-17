@@ -1,0 +1,248 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs Kostenaufstellung",
+        "description": "Sammelt Ausgaben je Gruppe (Fahrzeuge, Haus …) aus peBs Assistent, peBs Kontoauszüge und dem Fahrtenbuch. Einstellungen und Gruppen dann in der Karte."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Ist schon eingerichtet."
+    }
+  },
+  "services": {
+    "daten": {
+      "name": "Daten lesen",
+      "description": "Alles für die Karte: Gruppen, Posten, Summen, Diagramme (nur Antwort).",
+      "fields": {}
+    },
+    "aktualisieren": {
+      "name": "Aktualisieren",
+      "description": "Belege, Buchungen und Fahrtenbuch jetzt neu lesen und neu zuordnen.",
+      "fields": {}
+    },
+    "zuordnen": {
+      "name": "Zuordnen",
+      "description": "Posten einer Gruppe und Kategorie zuordnen, ausschließen oder auf automatisch zurücksetzen – auf Wunsch als Regel für künftige Posten.",
+      "fields": {
+        "key": {
+          "name": "Posten",
+          "description": "Schlüssel des Postens, z. B. dok:… oder konto:…"
+        },
+        "keys": {
+          "name": "Posten (mehrere)",
+          "description": "Liste von Schlüsseln"
+        },
+        "gruppe": {
+          "name": "Gruppe",
+          "description": "Kennung oder Name der Gruppe"
+        },
+        "kategorie": {
+          "name": "Kategorie",
+          "description": "Kennung oder Name der Kategorie (leer = automatisch)"
+        },
+        "aus": {
+          "name": "Ausschließen",
+          "description": "Zählt nicht mit"
+        },
+        "zurueck": {
+          "name": "Zurücksetzen",
+          "description": "Eigene Zuordnung entfernen – es gilt wieder die automatische"
+        },
+        "regel": {
+          "name": "Als Regel",
+          "description": "vertrag, name oder text: gilt dann für alle passenden Posten"
+        },
+        "text": {
+          "name": "Text der Regel",
+          "description": "Wörter, die im Posten stehen müssen (bei regel = text)"
+        }
+      }
+    },
+    "eintrag": {
+      "name": "Eigener Eintrag",
+      "description": "Eintrag ohne Beleg anlegen, ändern oder löschen – ohne Betrag als Eintrag in der Chronik (z. B. Radmuttern nachgezogen).",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Zum Ändern oder Löschen"
+        },
+        "datum": {
+          "name": "Datum",
+          "description": "JJJJ-MM-TT"
+        },
+        "gruppe": {
+          "name": "Gruppe",
+          "description": "Kennung oder Name"
+        },
+        "kategorie": {
+          "name": "Kategorie",
+          "description": "Kennung oder Name"
+        },
+        "betrag": {
+          "name": "Betrag",
+          "description": "In Euro; leer = nur Chronik"
+        },
+        "was": {
+          "name": "Was",
+          "description": "Was gemacht wurde oder was es war"
+        },
+        "km": {
+          "name": "km-Stand",
+          "description": "Bei Fahrzeugen"
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Freier Text"
+        },
+        "jahr": {
+          "name": "Jahresbeitrag",
+          "description": "Auf 12 Monate verteilen"
+        },
+        "loeschen": {
+          "name": "Löschen",
+          "description": "Eintrag löschen"
+        }
+      }
+    },
+    "gruppe": {
+      "name": "Gruppe",
+      "description": "Gruppe anlegen, ändern, ausblenden oder löschen.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Zum Ändern oder Löschen"
+        },
+        "name": {
+          "name": "Name",
+          "description": "Z. B. Kombi, Haus, Rechtsstreit Nachbar"
+        },
+        "art": {
+          "name": "Art",
+          "description": "fahrzeug, haus oder sonstiges"
+        },
+        "icon": {
+          "name": "Symbol",
+          "description": "mdi:…"
+        },
+        "fahrtenbuch": {
+          "name": "Fahrzeug im Fahrtenbuch",
+          "description": "e = E-Auto, v = Verbrenner"
+        },
+        "stichwoerter": {
+          "name": "Stichwörter",
+          "description": "Kommagetrennt, z. B. Kennzeichen – Posten mit diesem Text gehören zur Gruppe"
+        },
+        "konto": {
+          "name": "Kategorien aus dem Konto",
+          "description": "Kommagetrennt, z. B. Mobilitaet/KFZ Finanzierung, Leasing"
+        },
+        "notiz": {
+          "name": "Notiz",
+          "description": "Freier Text"
+        },
+        "aus": {
+          "name": "Ausgeblendet",
+          "description": "Gruppe ausblenden (z. B. verkauftes Auto)"
+        },
+        "nach": {
+          "name": "Stelle",
+          "description": "Reihenfolge: an diese Stelle schieben"
+        },
+        "loeschen": {
+          "name": "Löschen",
+          "description": "Gruppe löschen"
+        }
+      }
+    },
+    "regel": {
+      "name": "Regel",
+      "description": "Regel löschen.",
+      "fields": {
+        "id": {
+          "name": "Kennung",
+          "description": "Kennung der Regel"
+        },
+        "loeschen": {
+          "name": "Löschen",
+          "description": "Regel löschen"
+        }
+      }
+    },
+    "notiz": {
+      "name": "Notiz",
+      "description": "Notiz an einem Posten setzen oder entfernen.",
+      "fields": {
+        "key": {
+          "name": "Posten",
+          "description": "Schlüssel des Postens"
+        },
+        "text": {
+          "name": "Text",
+          "description": "Leer = Notiz entfernen"
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Einstellungen",
+      "description": "Ab wann gezählt wird.",
+      "fields": {
+        "ab": {
+          "name": "Ab",
+          "description": "JJJJ-MM-TT"
+        }
+      }
+    },
+    "gruppen": {
+      "name": "Gruppen",
+      "description": "Gruppen und Kategorien für die Auswertung durch Claude (nur Antwort).",
+      "fields": {}
+    },
+    "zuordnungen": {
+      "name": "Zuordnungen",
+      "description": "Gruppe und Kategorie je Dokument des peBs Assistenten (nur Antwort).",
+      "fields": {
+        "dokumente": {
+          "name": "Dokumente",
+          "description": "Kennungen der Dokumente (leer = alle)"
+        }
+      }
+    },
+    "assistent_offen": {
+      "name": "Zu entscheiden",
+      "description": "Für peBs Assistent: Posten, die noch keiner Gruppe gehören (nur Antwort).",
+      "fields": {
+        "mit_verworfen": {
+          "name": "Mit Verworfenen",
+          "description": "Auch Ausgeschlossenes und Regeln"
+        }
+      }
+    },
+    "assistent_entscheiden": {
+      "name": "Entscheiden",
+      "description": "Für peBs Assistent: Entscheidung zu einem Posten anwenden.",
+      "fields": {
+        "gruppe": {
+          "name": "Gruppe",
+          "description": "Gruppe von Einträgen (zuordnen)"
+        },
+        "id": {
+          "name": "Eintrag",
+          "description": "Kennung des Eintrags"
+        },
+        "aktion": {
+          "name": "Aktion",
+          "description": "vorschlag, zuordnen, aus, wiederherstellen, regel_loeschen"
+        },
+        "werte": {
+          "name": "Werte",
+          "description": "gruppe, kategorie, regel"
+        },
+        "trotzdem": {
+          "name": "Trotzdem",
+          "description": "Rückfrage übergehen"
+        }
+      }
+    }
+  }
+}

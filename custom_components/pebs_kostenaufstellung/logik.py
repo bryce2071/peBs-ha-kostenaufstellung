@@ -1,0 +1,1155 @@
+"""Reine Logik der Kostenaufstellung – ohne Home Assistant, testbar mit ``python -m pytest tests``.
+
+Begriffe
+- **Gruppe**: wofür etwas ausgegeben wurde – ein Fahrzeug, das Haus, ein Rechtsstreit … (eigene Liste, im Speicher).
+- **Kategorie**: was es war – Werkstatt, Reifen, Versicherung, Kfz-Steuer … (feste Liste in ``const.KATEGORIEN``).
+- **Posten**: eine Ausgabe (oder Erstattung) bzw. ein Eintrag ohne Betrag (Chronik). Er entsteht aus einer Quelle:
+  ``dok:<id>`` Dokument aus peBs Assistent (Rechnung, Beleg) – mit den Buchungen, die es bezahlt haben;
+  ``konto:<uid>`` Buchung aus peBs Kontoauszüge ohne Dokument; ``tank:<id>`` Tankung und ``laden:<JJJJ-MM>``
+  Ladekosten eines Monats aus dem Fahrtenbuch; ``hand:<id>`` eigener Eintrag.
+- **Zuordnung**: Gruppe und Kategorie eines Postens – von Hand (zuordnungen), von Claude bei der Auswertung im
+  Assistenten (Feld „kosten“), über Regeln (Vertrag, Name, Text) oder von selbst (Fahrtenbuch, Stichwörter, Kategorie
+  im Konto, einzige passende Gruppe). Ohne Zuordnung, aber typisch für eine Gruppe → „offen“ (Zu entscheiden).
+"""
+
+from __future__ import annotations
+
+import calendar
+import re
+import secrets
+import unicodedata
+from datetime import date, timedelta
+from typing import Any
+
+from .const import (
+    ARTEN,
+    BEOBACHTEN,
+    BEOBACHTEN_KONTO,
+    FAHRTENBUCH_KATEGORIEN,
+    KATEGORIE_SONSTIGES,
+    KATEGORIEN,
+    KONTO_ART,
+    MAX_EINTRAEGE,
+    MAX_GRUPPEN,
+    MAX_REGELN,
+    MAX_STICHWOERTER,
+    MAX_TEXT,
+    PAAR_TAGE,
+    ZU_ENTSCHEIDEN_MAX,
+)
+
+KAT: dict[str, dict[str, Any]] = {k["id"]: k for k in KATEGORIEN}
+QUELLEN = ("dok", "konto", "tank", "laden", "hand")
+QUELLE_NAME = {"dok": "Beleg", "konto": "Buchung", "tank": "Tankung", "laden": "Laden", "hand": "Eigener Eintrag"}
+VON_TEXT = {
+    "hand": "von dir zugeordnet",
+    "claude": "von Claude bei der Auswertung zugeordnet",
+    "regel": "nach deiner Regel",
+    "fahrtenbuch": "aus dem Fahrtenbuch",
+    "stichwort": "nach einem Stichwort der Gruppe",
+    "konto": "nach der Kategorie im Konto",
+    "name": "Name der Gruppe im Beleg",
+    "einzig": "einzige passende Gruppe",
+}
+STATUS = ("zugeordnet", "offen", "aus", "fahrtenbuch", "ignoriert")
+REGEL_ARTEN = ("vertrag", "name", "text")
+REGEL_ART_NAME = {"vertrag": "Vertrag", "name": "Name", "text": "Text"}
+_ID = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
+_KEY = re.compile(r"^(dok|konto|tank|laden|hand):[A-Za-z0-9_:.\-]{1,80}$")
+_MONAT = re.compile(r"^\d{4}-\d{2}$")
+_UMLAUTE = (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss"))
+
+
+# ---------------------------------------------------------------- kleine Hilfen
+
+def txt(wert: Any, laenge: int = MAX_TEXT) -> str:
+    """Einzeiliger, gekürzter Text."""
+    if wert is None:
+        return ""
+    return re.sub(r"\s+", " ", str(wert)).strip()[:laenge]
+
+
+def norm(wert: Any) -> str:
+    """Zum Vergleichen: klein, Umlaute ausgeschrieben, ohne Akzente und Satzzeichen (außer - / & .)."""
+    s = str(wert or "").lower()
+    for a, b in _UMLAUTE:
+        s = s.replace(a, b)
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = re.sub(r"[^a-z0-9\-/&.+ ]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def kat_norm(wert: Any) -> str:
+    """Kategorie aus peBs Kontoauszüge zum Vergleichen („Mobilität/Parken“ = „Mobilitaet/Parken“)."""
+    haupt, _, unter = str(wert or "").partition("/")
+    return f"{norm(haupt)}/{norm(unter)}" if unter else norm(haupt)
+
+
+def zahl(wert: Any) -> float | None:
+    """Zahl aus 48.77, „48,77“, „1.234,56 €“ – None, wenn nichts Sinnvolles."""
+    if wert is None or isinstance(wert, bool):
+        return None
+    if isinstance(wert, (int, float)):
+        x = float(wert)
+    else:
+        s = re.sub(r"[^\d,.\-−]", "", str(wert)).replace("−", "-")
+        if not s or s in ("-", ".", ","):
+            return None
+        if "," in s:
+            s = s.replace(".", "").replace(",", ".")
+        elif s.count(".") > 1:
+            s = s.replace(".", "")
+        try:
+            x = float(s)
+        except ValueError:
+            return None
+    if x != x or abs(x) > 10_000_000:  # NaN oder unsinnig groß
+        return None
+    return round(x, 2)
+
+
+def ganz(wert: Any) -> int | None:
+    """Ganze Zahl (km-Stand) – „97.205“ ist 97205."""
+    if wert is None or isinstance(wert, bool):
+        return None
+    s = re.sub(r"[^\d]", "", str(wert).split(",")[0]) if not isinstance(wert, (int, float)) else str(int(wert))
+    if not s:
+        return None
+    x = int(s)
+    return x if 0 <= x <= 5_000_000 else None
+
+
+def datum_iso(wert: Any) -> str:
+    """JJJJ-MM-TT oder leer. Nimmt auch „TT.MM.JJJJ“ und Zeitstempel."""
+    s = str(wert or "").strip()
+    m = re.match(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})", s)
+    if m:
+        s = f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+    try:
+        return date.fromisoformat(s[:10]).isoformat()
+    except ValueError:
+        return ""
+
+
+def monat(iso: str) -> str:
+    return str(iso or "")[:7]
+
+
+def monat_plus(m: str, n: int) -> str:
+    j, mo = int(m[:4]), int(m[5:7]) - 1 + n
+    return f"{j + mo // 12:04d}-{mo % 12 + 1:02d}"
+
+
+def monate_zwischen(von: str, bis: str) -> list[str]:
+    """Alle Monate von … bis (einschließlich), JJJJ-MM."""
+    if not (_MONAT.match(von or "") and _MONAT.match(bis or "")) or von > bis:
+        return []
+    aus, m = [], von
+    while m <= bis and len(aus) < 600:
+        aus.append(m)
+        m = monat_plus(m, 1)
+    return aus
+
+
+def monatsende(m: str) -> str:
+    j, mo = int(m[:4]), int(m[5:7])
+    return f"{m}-{calendar.monthrange(j, mo)[1]:02d}"
+
+
+def neue_id(praefix: str) -> str:
+    return f"{praefix}{secrets.token_hex(5)}"
+
+
+def slug(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "_", norm(name)).strip("_")
+    return s[:30] or "gruppe"
+
+
+def r2(x: float) -> float:
+    return round(float(x) + 0.0, 2)
+
+
+def _wort_passt(wort: str, text_n: str) -> bool:
+    """Stichwort im (normalisierten) Text: am Wortanfang – mit „*“ vorne auch mitten im Wort (Winterreifen)."""
+    if not wort:
+        return False
+    ueberall = wort.startswith("*")
+    w = norm(wort.lstrip("*"))
+    if not w:
+        return False
+    if ueberall:
+        return w in text_n
+    return re.search(r"(?<![a-z0-9])" + re.escape(w), text_n) is not None
+
+
+def woerter_liste(roh: Any, maximal: int = MAX_STICHWOERTER) -> list[str]:
+    """Stichwörter aus Liste oder Text (Komma, Semikolon, Zeilen) – ohne Doppelte."""
+    teile = roh if isinstance(roh, list) else re.split(r"[,;\n]", str(roh or ""))
+    aus: list[str] = []
+    for t in teile:
+        t = txt(t, 60)
+        if t and norm(t.lstrip("*")) and norm(t) not in [norm(x) for x in aus]:
+            aus.append(t)
+    return aus[:maximal]
+
+
+# ---------------------------------------------------------------- Kategorien
+
+def kategorien_fuer(art: str | None) -> list[dict[str, Any]]:
+    return [k for k in KATEGORIEN if not art or art in k["arten"]]
+
+
+def kategorie_finden(wert: Any, art: str | None = None) -> str | None:
+    """Kategorie nach Kennung oder Namen (auch ungefähr: „Reifen“ → reifen, „Radwechsel“ → reifen)."""
+    w = norm(wert)
+    if not w:
+        return None
+    kandidaten = kategorien_fuer(art) or KATEGORIEN
+    for k in kandidaten:
+        if w in (k["id"], norm(k["name"])):
+            return k["id"]
+    for k in kandidaten:
+        if any(norm(t) == w for t in k["name"].replace("&", "/").split("/")):
+            return k["id"]
+    return kategorie_aus_text(wert, art)
+
+
+def kategorie_aus_konto(kat_konto: str, art: str | None = None) -> str | None:
+    kn = kat_norm(kat_konto)
+    if not kn:
+        return None
+    for k in kategorien_fuer(art):
+        if kn in [kat_norm(x) for x in k["konto"]]:
+            return k["id"]
+    return None
+
+
+def kategorie_aus_text(text: Any, art: str | None = None) -> str | None:
+    t = norm(text)
+    if not t:
+        return None
+    for k in kategorien_fuer(art):
+        if any(_wort_passt(w, t) for w in k["woerter"]):
+            return k["id"]
+    return None
+
+
+def kategorie_name(kid: str | None) -> str:
+    return KAT.get(kid or "", {}).get("name", "") if kid else ""
+
+
+def beobachtet_konto(kat_konto: str) -> bool:
+    """Buchungen dieser Kontoauszüge-Kategorie ohne Gruppe kommen unter „Zu entscheiden“."""
+    kn = kat_norm(kat_konto)
+    if not kn:
+        return False
+    if kn in [kat_norm(x) for x in BEOBACHTEN_KONTO]:
+        return True
+    return any(kn in [kat_norm(x) for x in KAT[k]["konto"]] for k in BEOBACHTEN if k in KAT)
+
+
+def konto_kategorien_gewuenscht(gruppen: list[dict[str, Any]]) -> list[str]:
+    """Welche Kategorien aus peBs Kontoauszüge gelesen werden (normalisiert)."""
+    aus: list[str] = []
+    for k in KATEGORIEN:
+        aus += k["konto"]
+    aus += list(BEOBACHTEN_KONTO)
+    aus += ["Finanzen/Steuern", "Mobilitaet/Sonstiges Mobilitaet"]  # Kfz-Steuer steht oft hier
+    for g in gruppen:
+        aus += g.get("konto") or []
+    return sorted({kat_norm(x) for x in aus if x})
+
+
+# ---------------------------------------------------------------- Speicher
+
+def ab_standard(heute: date) -> str:
+    return date(heute.year - 1, 1, 1).isoformat()
+
+
+def speicher_leer(heute: date) -> dict[str, Any]:
+    return {"version": 1, "gruppen": [], "gestartet": False, "zuordnungen": {}, "regeln": [], "eintraege": [],
+            "notizen": {}, "einstellungen": {"ab": ab_standard(heute)}}
+
+
+def gruppen_start(namen: dict[str, str] | None) -> list[dict[str, Any]]:
+    """Erste Gruppen: die beiden Fahrzeuge aus dem Fahrtenbuch (wenn es eingerichtet ist) und das Haus."""
+    aus: list[dict[str, Any]] = []
+    namen = namen or {}
+    vorhanden: set[str] = set()
+    for schluessel, icon in (("v", "mdi:car"), ("e", "mdi:car-electric")):
+        name = txt(namen.get(schluessel), 40)
+        if not name:
+            continue
+        g = gruppe_neu({"name": name, "art": "fahrzeug", "icon": icon, "fahrtenbuch": schluessel,
+                        "stichwoerter": [name] if len(norm(name)) >= 4 else []}, vorhanden)
+        vorhanden.add(g["id"])
+        aus.append(g)
+    aus.append(gruppe_neu({"name": "Haus", "art": "haus", "icon": "mdi:home-outline"}, vorhanden))
+    return aus
+
+
+def gruppe_neu(roh: dict[str, Any], vorhanden: set[str]) -> dict[str, Any]:
+    gid = f"g_{slug(roh.get('name') or 'gruppe')}"
+    basis, n = gid, 2
+    while gid in vorhanden:
+        gid = f"{basis}_{n}"
+        n += 1
+    art = roh.get("art") if roh.get("art") in ARTEN else "sonstiges"
+    return {"id": gid, "name": txt(roh.get("name"), 40) or "Gruppe", "art": art,
+            "icon": _icon(roh.get("icon")) or ARTEN[art]["icon"],
+            "fahrtenbuch": roh.get("fahrtenbuch") if roh.get("fahrtenbuch") in ("e", "v") else "",
+            "stichwoerter": woerter_liste(roh.get("stichwoerter")), "konto": woerter_liste(roh.get("konto"), 10),
+            "notiz": txt(roh.get("notiz"), 300), "aus": bool(roh.get("aus"))}
+
+
+def _icon(wert: Any) -> str:
+    s = str(wert or "").strip()
+    return s if re.fullmatch(r"mdi:[a-z0-9\-]{2,60}", s) else ""
+
+
+def speicher_sauber(roh: Any, heute: date) -> dict[str, Any]:
+    """Gespeicherte Daten prüfen (tolerant – Unlesbares fällt weg)."""
+    sp = speicher_leer(heute)
+    if not isinstance(roh, dict):
+        return sp
+    sp["gestartet"] = bool(roh.get("gestartet"))
+    ids: set[str] = set()
+    for g in roh.get("gruppen") or []:
+        if isinstance(g, dict) and _ID.match(str(g.get("id") or "")) and g["id"] not in ids:
+            neu = gruppe_neu(g, set())
+            neu["id"] = g["id"]
+            ids.add(g["id"])
+            sp["gruppen"].append(neu)
+    sp["gruppen"] = sp["gruppen"][:MAX_GRUPPEN]
+    for key, z in (roh.get("zuordnungen") or {}).items():
+        if _KEY.match(str(key)) and isinstance(z, dict):
+            sp["zuordnungen"][key] = {k: z[k] for k in ("gruppe", "kategorie", "aus", "zeit", "von") if k in z}
+    for r in roh.get("regeln") or []:
+        if isinstance(r, dict) and r.get("art") in REGEL_ARTEN and txt(r.get("wert"), 120):
+            sp["regeln"].append({"id": str(r.get("id") or neue_id("r")), "art": r["art"], "wert": txt(r["wert"], 120),
+                                 "name": txt(r.get("name"), 120), "gruppe": str(r.get("gruppe") or ""),
+                                 "kategorie": str(r.get("kategorie") or ""), "aus": bool(r.get("aus")),
+                                 "zeit": str(r.get("zeit") or "")})
+    sp["regeln"] = sp["regeln"][:MAX_REGELN]
+    for e in roh.get("eintraege") or []:
+        if isinstance(e, dict) and datum_iso(e.get("datum")):
+            sp["eintraege"].append({"id": str(e.get("id") or neue_id("h")), "datum": datum_iso(e["datum"]),
+                                    "gruppe": str(e.get("gruppe") or ""), "kategorie": str(e.get("kategorie") or ""),
+                                    "betrag": zahl(e.get("betrag")), "was": txt(e.get("was"), 160),
+                                    "km": ganz(e.get("km")), "notiz": txt(e.get("notiz"), 500),
+                                    "jahr": bool(e.get("jahr"))})
+    sp["eintraege"] = sp["eintraege"][-MAX_EINTRAEGE:]
+    for key, t in (roh.get("notizen") or {}).items():
+        if _KEY.match(str(key)) and txt(t, 500):
+            sp["notizen"][key] = txt(t, 500)
+    e = roh.get("einstellungen") if isinstance(roh.get("einstellungen"), dict) else {}
+    sp["einstellungen"]["ab"] = datum_iso(e.get("ab")) or sp["einstellungen"]["ab"]
+    return sp
+
+
+def gruppe_aendern(sp: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
+    """Gruppe anlegen (ohne id), ändern oder löschen (loeschen). Antwort {ok, gruppe} bzw. {ok: False, fehler}."""
+    gruppen: list[dict[str, Any]] = sp["gruppen"]
+    gid = str(d.get("id") or "").strip()
+    if d.get("loeschen"):
+        g = next((x for x in gruppen if x["id"] == gid), None)
+        if g is None:
+            return {"ok": False, "fehler": "Diese Gruppe gibt es nicht."}
+        gruppen.remove(g)
+        # Zuordnungen und Regeln dieser Gruppe gehen mit (die Posten kommen wieder unter „Zu entscheiden“)
+        for key in [k for k, z in sp["zuordnungen"].items() if z.get("gruppe") == gid]:
+            del sp["zuordnungen"][key]
+        sp["regeln"] = [r for r in sp["regeln"] if r.get("gruppe") != gid or r.get("aus")]
+        for e in sp["eintraege"]:
+            if e.get("gruppe") == gid:
+                e["gruppe"] = ""
+        return {"ok": True, "text": f"Gruppe „{g['name']}“ gelöscht."}
+    if "name" in d and not txt(d.get("name"), 40):
+        return {"ok": False, "fehler": "Bitte einen Namen eintragen."}
+    if gid:
+        g = next((x for x in gruppen if x["id"] == gid), None)
+        if g is None:
+            return {"ok": False, "fehler": "Diese Gruppe gibt es nicht."}
+        name = txt(d.get("name"), 40) if "name" in d else g["name"]
+        if any(norm(x["name"]) == norm(name) and x["id"] != gid for x in gruppen):
+            return {"ok": False, "fehler": f"Eine Gruppe „{name}“ gibt es schon."}
+        neu = gruppe_neu({**g, **{k: v for k, v in d.items() if k != "id"}}, set())
+        neu["id"] = gid
+        gruppen[gruppen.index(g)] = neu
+        if "nach" in d:  # Reihenfolge: an diese Stelle schieben
+            gruppen.remove(neu)
+            gruppen.insert(max(0, min(len(gruppen), int(d.get("nach") or 0))), neu)
+        return {"ok": True, "gruppe": neu, "text": f"Gruppe „{neu['name']}“ gespeichert."}
+    if len(gruppen) >= MAX_GRUPPEN:
+        return {"ok": False, "fehler": f"Höchstens {MAX_GRUPPEN} Gruppen."}
+    name = txt(d.get("name"), 40)
+    if not name:
+        return {"ok": False, "fehler": "Bitte einen Namen eintragen."}
+    if any(norm(x["name"]) == norm(name) for x in gruppen):
+        return {"ok": False, "fehler": f"Eine Gruppe „{name}“ gibt es schon."}
+    neu = gruppe_neu(d, {x["id"] for x in gruppen})
+    gruppen.append(neu)
+    return {"ok": True, "gruppe": neu, "text": f"Gruppe „{neu['name']}“ angelegt."}
+
+
+def eintrag_aendern(sp: dict[str, Any], d: dict[str, Any], heute: date) -> dict[str, Any]:
+    """Eigener Eintrag: anlegen, ändern (id) oder löschen (loeschen). Ohne Betrag = Eintrag in der Chronik."""
+    liste: list[dict[str, Any]] = sp["eintraege"]
+    eid = str(d.get("id") or "").strip()
+    alt = next((e for e in liste if e["id"] == eid), None) if eid else None
+    if eid and alt is None:
+        return {"ok": False, "fehler": "Diesen Eintrag gibt es nicht."}
+    if d.get("loeschen"):
+        if alt is None:
+            return {"ok": False, "fehler": "Diesen Eintrag gibt es nicht."}
+        liste.remove(alt)
+        sp["notizen"].pop(f"hand:{eid}", None)
+        return {"ok": True, "text": "Eintrag gelöscht."}
+    basis = dict(alt or {})
+    basis.update({k: v for k, v in d.items() if k not in ("id", "loeschen")})
+    datum = datum_iso(basis.get("datum")) or (heute.isoformat() if alt is None else "")
+    if not datum:
+        return {"ok": False, "fehler": "Datum bitte als JJJJ-MM-TT angeben."}
+    if datum > (heute + timedelta(days=366)).isoformat():
+        return {"ok": False, "fehler": "Das Datum liegt zu weit in der Zukunft."}
+    gruppe = gruppe_finden(basis.get("gruppe"), sp["gruppen"])
+    if not gruppe:
+        return {"ok": False, "fehler": "Bitte eine Gruppe wählen."}
+    art = next(g["art"] for g in sp["gruppen"] if g["id"] == gruppe)
+    kategorie = kategorie_finden(basis.get("kategorie"), art) or KATEGORIE_SONSTIGES
+    was = txt(basis.get("was"), 160)
+    betrag = zahl(basis.get("betrag")) if basis.get("betrag") not in (None, "") else None
+    if not was and betrag is None:
+        return {"ok": False, "fehler": "Bitte eintragen, was gemacht wurde – oder einen Betrag."}
+    neu = {"id": alt["id"] if alt else neue_id("h"), "datum": datum, "gruppe": gruppe, "kategorie": kategorie,
+           "betrag": betrag, "was": was or kategorie_name(kategorie), "km": ganz(basis.get("km")),
+           "notiz": txt(basis.get("notiz"), 500), "jahr": bool(basis.get("jahr"))}
+    if alt is not None:
+        liste[liste.index(alt)] = neu
+    else:
+        if len(liste) >= MAX_EINTRAEGE:
+            return {"ok": False, "fehler": f"Höchstens {MAX_EINTRAEGE} eigene Einträge."}
+        liste.append(neu)
+    return {"ok": True, "eintrag": neu, "key": f"hand:{neu['id']}",
+            "text": "Eintrag gespeichert." if alt else "Eintrag angelegt."}
+
+
+# ---------------------------------------------------------------- Gruppen finden
+
+def gruppe_finden(wert: Any, gruppen: list[dict[str, Any]]) -> str | None:
+    """Gruppe nach Kennung oder Namen (genau, sonst eindeutig enthalten: „Muster Kombi“ → Kombi)."""
+    w = norm(wert)
+    if not w:
+        return None
+    for g in gruppen:
+        if w in (g["id"], norm(g["name"])):
+            return g["id"]
+    treffer = [g["id"] for g in gruppen if len(norm(g["name"])) >= 2 and (
+        _wort_passt(g["name"], w) or (len(w) >= 3 and _wort_passt(w, norm(g["name"]))))]
+    return treffer[0] if len(treffer) == 1 else None
+
+
+def gruppen_nach_stichwort(text: str, gruppen: list[dict[str, Any]]) -> list[str]:
+    t = norm(text)
+    if not t:
+        return []
+    return [g["id"] for g in gruppen if not g.get("aus") and any(_wort_passt(w, t) for w in g.get("stichwoerter") or [])]
+
+
+def gruppen_nach_konto(kat_konto: str, gruppen: list[dict[str, Any]]) -> list[str]:
+    kn = kat_norm(kat_konto)
+    if not kn:
+        return []
+    return [g["id"] for g in gruppen if not g.get("aus") and kn in [kat_norm(x) for x in g.get("konto") or []]]
+
+
+def gruppen_nach_name(text: str, gruppen: list[dict[str, Any]]) -> list[str]:
+    """Name einer Gruppe im Text eines Belegs (nur Namen ab 4 Zeichen – zwei Buchstaben stünden sonst in jeder Arznei, „600 mg“)."""
+    t = norm(text)
+    return [g["id"] for g in gruppen if not g.get("aus") and len(norm(g["name"])) >= 4 and _wort_passt(g["name"], t)]
+
+
+# ---------------------------------------------------------------- Posten bauen
+
+def _konto_text(b: dict[str, Any]) -> str:
+    return " ".join(str(b.get(k) or "") for k in ("gegenpartei", "name_eigen", "zweck", "vertrag_name"))
+
+
+def _dok_text(d: dict[str, Any]) -> str:
+    k = d.get("kosten") or {}
+    return " ".join(str(x or "") for x in (d.get("titel"), d.get("art"), d.get("absender"), d.get("fahrzeug"),
+                                           d.get("zusammenfassung"), k.get("was")))
+
+
+def posten_bauen(quellen: dict[str, Any], sp: dict[str, Any], heute: date) -> list[dict[str, Any]]:
+    """Alle Posten aus den Quellen (ohne Zuordnung). quellen: konto (Buchungen wie pebs_kontoauszuege.buchungen),
+    dokumente (wie pebs_assistent.kosten_belege), fahrtenbuch ({namen, seit, tankungen, monate})."""
+    ab = sp["einstellungen"]["ab"]
+    buchungen = {str(b.get("id")): b for b in quellen.get("konto") or [] if isinstance(b, dict) and b.get("id")}
+    dokumente = [d for d in quellen.get("dokumente") or [] if isinstance(d, dict) and d.get("id")]
+    posten: list[dict[str, Any]] = []
+    # Dokument ↔ Buchung: vom Zahlungsabgleich des Assistenten (am Dokument) bzw. Beleg an der Buchung
+    zu_dok: dict[str, str] = {}
+    dok_ids = {str(d["id"]) for d in dokumente}
+    for d in dokumente:
+        for bid in d.get("buchungen") or []:
+            zu_dok.setdefault(str(bid), str(d["id"]))
+    for bid, b in buchungen.items():
+        for beleg in b.get("belege") or []:
+            if beleg.get("quelle") == "pebs_assistent" and str(beleg.get("id")) in dok_ids:
+                zu_dok.setdefault(bid, str(beleg["id"]))
+    _paare_finden(dokumente, buchungen, zu_dok)
+
+    for d in dokumente:
+        if "fahrtenbuch" in (d.get("ziel") or []) and not d.get("kosten"):
+            continue  # Tankbelege zählt das Fahrtenbuch
+        did = str(d["id"])
+        bez = [buchungen[b] for b, x in zu_dok.items() if x == did and b in buchungen]
+        betrag = zahl(d.get("betrag"))
+        if betrag is None and bez:
+            betrag = r2(-sum(float(b.get("betrag") or 0) for b in bez))
+        elif betrag is not None and d.get("richtung") == "ein":
+            betrag = -abs(betrag)
+        kosten = d.get("kosten") if isinstance(d.get("kosten"), dict) else {}
+        if kosten.get("betrag") not in (None, ""):
+            betrag = zahl(kosten.get("betrag"))
+        info = None
+        if kosten.get("nur_info") and not bez:
+            # Vertragsschreiben (Beitragsrechnung, Bescheid …), dessen Zahlungen als Buchungen kommen: nur Chronik
+            info, betrag = betrag, None
+        datum = datum_iso(d.get("datum")) or datum_iso(d.get("bezahlt_am")) or min(
+            (str(b.get("datum")) for b in bez), default="")
+        if not datum or datum < ab:
+            continue
+        erledigt = [{"text": txt(a.get("text"), 200), "erledigt": datum_iso(a.get("erledigt"))}
+                    for a in d.get("aufgaben") or [] if isinstance(a, dict) and datum_iso(a.get("erledigt"))]
+        posten.append({
+            "key": f"dok:{did}", "quelle": "dok", "datum": datum, "betrag": betrag,
+            "titel": txt(d.get("titel"), 120) or "Beleg", "unter": " · ".join(x for x in (
+                txt(d.get("absender"), 80), txt(d.get("art"), 40)) if x),
+            "name": txt(d.get("absender"), 80), "text": _dok_text(d) + " " + " ".join(_konto_text(b) for b in bez),
+            "kat_konto": next((f"{b.get('kategorie')}/{b.get('unterkategorie')}" for b in bez if b.get("kategorie")), ""),
+            "vertrag": next((str(b.get("vertrag")) for b in bez if b.get("vertrag")), ""),
+            "vertrag_name": next((str(b.get("vertrag_name")) for b in bez if b.get("vertrag_name")), ""),
+            "dok": did, "paperless_id": d.get("paperless_id"), "buchungen": [str(b.get("id")) for b in bez],
+            "bezahlt": min((str(b.get("datum")) for b in bez), default="") or datum_iso(d.get("bezahlt_am")),
+            "status_zahlung": txt(d.get("status"), 30), "kosten": kosten, "fahrzeug": txt(d.get("fahrzeug"), 60),
+            "km": ganz(kosten.get("km_stand")), "zeitraum": _zeitraum(kosten.get("zeitraum")),
+            "aufgaben": erledigt[:8], "schluessel_alt": [f"konto:{b.get('id')}" for b in bez],
+            "betrag_info": info,
+        })
+
+    for bid, b in buchungen.items():
+        if bid in zu_dok and f"dok:{zu_dok[bid]}" in {p["key"] for p in posten}:
+            continue
+        datum = datum_iso(b.get("datum"))
+        betrag = zahl(b.get("betrag"))
+        if not datum or datum < ab or betrag is None or b.get("umbuchung"):
+            continue
+        name = txt(b.get("name_eigen") or b.get("gegenpartei"), 80)
+        kat = f"{b.get('kategorie') or ''}/{b.get('unterkategorie') or ''}".strip("/")
+        posten.append({
+            "key": f"konto:{bid}", "quelle": "konto", "datum": datum, "betrag": r2(-betrag),
+            "titel": name or txt(b.get("zweck"), 80) or "Buchung", "unter": txt(b.get("zweck"), 140),
+            "name": name, "text": _konto_text(b), "kat_konto": kat, "vertrag": str(b.get("vertrag") or ""),
+            "vertrag_name": txt(b.get("vertrag_name"), 80), "konto": txt(b.get("konto"), 60), "buchungen": [bid],
+            "bezahlt": datum,
+        })
+
+    fb = quellen.get("fahrtenbuch") if isinstance(quellen.get("fahrtenbuch"), dict) else {}
+    for t in fb.get("tankungen") or []:
+        datum = datum_iso(t.get("datum"))
+        eur = zahl(t.get("eur"))
+        if not datum or datum < ab or eur is None:
+            continue
+        liter = zahl(t.get("liter"))
+        posten.append({
+            "key": f"tank:{t.get('id')}", "quelle": "tank", "datum": datum, "betrag": eur,
+            "titel": "Tankung" + (f" {str(liter).replace('.', ',')} l" if liter else ""),
+            "unter": " · ".join(x for x in (f"km {t.get('km_stand')}" if t.get("km_stand") else "",
+                                            txt(t.get("notiz"), 80)) if x),
+            "name": "", "text": "tankung benzin", "fb": "v", "km": ganz(t.get("km_stand")),
+            "paperless_id": t.get("beleg") if str(t.get("beleg") or "").isdigit() else None,
+        })
+    for m in fb.get("monate") or []:
+        mo = str(m.get("monat") or "")
+        e = m.get("e") or {}
+        eur = zahl(e.get("ladekosten"))
+        if not _MONAT.match(mo) or not eur or monatsende(mo) < ab:
+            continue
+        datum = min(monatsende(mo), heute.isoformat())
+        kwh = zahl(e.get("geladen_kwh"))
+        posten.append({
+            "key": f"laden:{mo}", "quelle": "laden", "datum": datum, "betrag": eur,
+            "titel": "Laden im " + _monat_lang(mo), "unter": " · ".join(x for x in (
+                f"{e.get('ladungen')} Ladungen" if e.get("ladungen") else "",
+                f"{str(kwh).replace('.', ',')} kWh" if kwh else "") if x),
+            "name": "", "text": "laden ladestrom", "fb": "e", "monat_fest": mo,
+        })
+
+    for e in sp.get("eintraege") or []:
+        if e["datum"] < ab:
+            continue
+        posten.append({
+            "key": f"hand:{e['id']}", "quelle": "hand", "datum": e["datum"], "betrag": e.get("betrag"),
+            "titel": e.get("was") or "Eintrag", "unter": e.get("notiz") or "", "name": "", "text": e.get("was") or "",
+            "km": e.get("km"), "hand_gruppe": e.get("gruppe"), "hand_kategorie": e.get("kategorie"),
+            "jahr": bool(e.get("jahr")),
+        })
+    return posten
+
+
+def _aehnlich(a: Any, b: Any) -> bool:
+    """Gleicher Name im weiteren Sinn: ein Wort ab 4 Buchstaben steht in beiden (Reifen Muster ↔ REIFEN MUSTER GMBH)."""
+    wa = {w for w in norm(a).split() if len(w) >= 4}
+    wb = {w for w in norm(b).split() if len(w) >= 4}
+    return bool(wa & wb)
+
+
+def _paare_finden(dokumente: list[dict[str, Any]], buchungen: dict[str, dict[str, Any]], zu_dok: dict[str, str]) -> None:
+    """Sicherheitsnetz gegen doppelt Gezähltes: Ein Beleg ohne Buchung und eine Buchung ohne Beleg mit genau dem Betrag,
+    höchstens PAAR_TAGE auseinander, sind dieselbe Zahlung – wenn es genau eine solche Buchung gibt und der Name passt
+    oder es die einzige Buchung mit diesem Betrag in der Zeit ist."""
+    frei = {bid: b for bid, b in buchungen.items() if bid not in zu_dok and zahl(b.get("betrag")) is not None}
+    for d in dokumente:
+        did = str(d["id"])
+        if did in zu_dok.values() or (d.get("kosten") or {}).get("nur_info"):
+            continue
+        betrag, datum = zahl(d.get("betrag")), datum_iso(d.get("datum"))
+        if not betrag or not datum:
+            continue
+        soll = -abs(betrag) if d.get("richtung") != "ein" else abs(betrag)
+        tag = date.fromisoformat(datum)
+        kandidaten = [bid for bid, b in frei.items() if abs(zahl(b.get("betrag")) - soll) < 0.005 and datum_iso(
+            b.get("datum")) and abs((date.fromisoformat(datum_iso(b.get("datum"))) - tag).days) <= PAAR_TAGE]
+        mit_name = [bid for bid in kandidaten if _aehnlich(d.get("absender"), _konto_text(frei[bid]))]
+        # ohne passenden Namen nur bei krummen Beträgen (glatte wie 50,00 € gibt es zu oft)
+        wahl = mit_name if mit_name else (kandidaten if abs(betrag - round(betrag)) >= 0.005 else [])
+        if len(wahl) == 1:
+            zu_dok[wahl[0]] = did
+            frei.pop(wahl[0], None)
+
+
+_MONATE_LANG = ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+                "November", "Dezember")
+
+
+def _monat_lang(m: str) -> str:
+    return f"{_MONATE_LANG[int(m[5:7]) - 1]} {m[:4]}"
+
+
+def _zeitraum(roh: Any) -> dict[str, str] | None:
+    """Zeitraum, für den eine Zahlung gilt (Versicherungsjahr, Steuerjahr) – {von, bis} als JJJJ-MM."""
+    if not isinstance(roh, dict):
+        return None
+    von, bis = monat(datum_iso(roh.get("von"))), monat(datum_iso(roh.get("bis")))
+    if not von or not bis or von > bis or len(monate_zwischen(von, bis)) > 36:
+        return None
+    return {"von": von, "bis": bis}
+
+
+# ---------------------------------------------------------------- Zuordnen
+
+def regel_passt(r: dict[str, Any], p: dict[str, Any]) -> bool:
+    if r["art"] == "vertrag":
+        return bool(p.get("vertrag")) and p.get("vertrag") == r["wert"]
+    if r["art"] == "name":
+        return bool(p.get("name")) and norm(p.get("name")) == norm(r["wert"])
+    if r["art"] == "text":
+        return all(_wort_passt(w, norm(p.get("text"))) for w in r["wert"].split() if w)
+    return False
+
+
+def _gruppe(gruppen: list[dict[str, Any]], gid: str | None) -> dict[str, Any] | None:
+    return next((g for g in gruppen if g["id"] == gid), None) if gid else None
+
+
+def _art(gruppen: list[dict[str, Any]], gid: str | None) -> str | None:
+    g = _gruppe(gruppen, gid)
+    return g["art"] if g else None
+
+
+def _art_aus_konto(kat_konto: str) -> str | None:
+    kn = kat_norm(kat_konto)
+    if not kn:
+        return None
+    unter = kn.partition("/")[2]
+    for k, a in KONTO_ART.items():
+        if kat_norm(k) in (kn, unter):
+            return a
+    return None
+
+
+def _kategorie_fuer(p: dict[str, Any], art: str | None) -> str | None:
+    return kategorie_aus_konto(p.get("kat_konto") or "", art) or kategorie_aus_text(p.get("titel"), art) or \
+        kategorie_aus_text(p.get("text"), art)
+
+
+def zuordnen(posten: list[dict[str, Any]], sp: dict[str, Any], fb_seit: str = "") -> list[dict[str, Any]]:
+    """Gruppe, Kategorie und Stand je Posten bestimmen (ändert und liefert die Liste)."""
+    gruppen = [g for g in sp["gruppen"] if not g.get("aus")]
+    alle_gruppen = sp["gruppen"]
+    fb_gruppe = {g["fahrtenbuch"]: g["id"] for g in gruppen if g.get("fahrtenbuch")}
+    for p in posten:
+        p.update(gruppe=None, kategorie=None, von="", status="ignoriert", grund="", vorschlag=None)
+        p["notiz"] = sp["notizen"].get(p["key"], "")
+        # 1. von Hand (auch eine frühere Zuordnung der Buchung, bevor sie an einen Beleg kam)
+        z = next((sp["zuordnungen"][k] for k in [p["key"], *(p.get("schluessel_alt") or [])]
+                  if k in sp["zuordnungen"]), None)
+        if z is not None:
+            if z.get("aus"):
+                p.update(status="aus", von="hand", grund="von dir ausgeschlossen")
+                continue
+            if _gruppe(alle_gruppen, z.get("gruppe")):
+                art = _art(alle_gruppen, z["gruppe"])
+                kat = z.get("kategorie") if z.get("kategorie") in KAT else None
+                p.update(gruppe=z["gruppe"], kategorie=kat or _kategorie_fuer(p, art) or KATEGORIE_SONSTIGES,
+                         von="hand", status="zugeordnet", grund=VON_TEXT["hand"])
+                continue
+        if p["quelle"] == "hand":
+            gid = p.get("hand_gruppe") if _gruppe(alle_gruppen, p.get("hand_gruppe")) else None
+            if gid:
+                p.update(gruppe=gid, kategorie=p.get("hand_kategorie") if p.get("hand_kategorie") in KAT
+                         else KATEGORIE_SONSTIGES, von="hand", status="zugeordnet", grund=VON_TEXT["hand"])
+            else:
+                p.update(status="offen", grund="Die Gruppe des Eintrags gibt es nicht mehr.")
+            continue
+        # 2. Fahrtenbuch: Tankungen zum Verbrenner, Ladekosten zum E-Auto
+        if p.get("fb"):
+            gid = fb_gruppe.get(p["fb"])
+            if gid:
+                p.update(gruppe=gid, kategorie="benzin" if p["fb"] == "v" else "laden", von="fahrtenbuch",
+                         status="zugeordnet", grund=VON_TEXT["fahrtenbuch"])
+            continue
+        # 3. Claude bei der Auswertung im Assistenten
+        k = p.get("kosten") or {}
+        if k:
+            if k.get("keine"):
+                p.update(status="ignoriert", von="claude", grund="laut Claude keine Ausgabe einer Gruppe")
+                continue
+            gid = gruppe_finden(k.get("gruppe"), gruppen)
+            if gid:
+                art = _art(gruppen, gid)
+                p.update(gruppe=gid, kategorie=kategorie_finden(k.get("kategorie"), art) or _kategorie_fuer(p, art)
+                         or KATEGORIE_SONSTIGES, von="claude", status="zugeordnet", grund=VON_TEXT["claude"])
+                continue
+            if txt(k.get("gruppe")):
+                p["vorschlag"] = {"gruppe": None, "name": txt(k.get("gruppe"), 40),
+                                  "kategorie": kategorie_finden(k.get("kategorie")),
+                                  "grund": f"Claude schlägt „{txt(k.get('gruppe'), 40)}“ vor – diese Gruppe gibt es nicht."}
+        # 4. Regeln (die neueste passende zuerst)
+        regel = next((r for r in reversed(sp["regeln"]) if regel_passt(r, p)), None)
+        if regel is not None:
+            if regel.get("aus"):
+                p.update(status="aus", von="regel", grund=f"nach deiner Regel „{regel.get('name') or regel['wert']}“")
+                continue
+            if _gruppe(alle_gruppen, regel.get("gruppe")):
+                art = _art(alle_gruppen, regel["gruppe"])
+                p.update(gruppe=regel["gruppe"], kategorie=regel.get("kategorie") if regel.get("kategorie") in KAT
+                         else _kategorie_fuer(p, art) or KATEGORIE_SONSTIGES, von="regel", status="zugeordnet",
+                         grund=f"nach deiner Regel „{regel.get('name') or regel['wert']}“")
+                continue
+        kat_allg = _kategorie_fuer(p, None)
+        # 5. Buchungen zu Tanken und Laden, seit es das Fahrtenbuch gibt: dort schon gezählt
+        if p["quelle"] == "konto" and fb_seit and p["datum"] >= fb_seit and kat_allg in FAHRTENBUCH_KATEGORIEN and \
+                fb_gruppe.get("v" if kat_allg == "benzin" else "e"):
+            p.update(status="fahrtenbuch", grund="zählt im Fahrtenbuch")
+            continue
+        # 6. Stichwörter der Gruppen (z. B. Kennzeichen), Kategorie im Konto, Name im Beleg
+        for von, kandidaten in (("stichwort", gruppen_nach_stichwort(p.get("text") or "", gruppen)),
+                                ("konto", gruppen_nach_konto(p.get("kat_konto") or "", gruppen)),
+                                ("name", gruppen_nach_name(f"{p.get('fahrzeug') or ''} {p.get('titel') or ''}", gruppen)
+                                 if p["quelle"] == "dok" else [])):
+            if len(kandidaten) == 1:
+                art = _art(gruppen, kandidaten[0])
+                p.update(gruppe=kandidaten[0], kategorie=_kategorie_fuer(p, art) or KATEGORIE_SONSTIGES, von=von,
+                         status="zugeordnet", grund=VON_TEXT[von])
+                break
+            if len(kandidaten) > 1 and not p["vorschlag"]:
+                p["vorschlag"] = {"gruppe": kandidaten[0], "kategorie": _kategorie_fuer(p, _art(gruppen, kandidaten[0])),
+                                  "grund": "passt zu mehreren Gruppen: " + ", ".join(
+                                      _gruppe(gruppen, g)["name"] for g in kandidaten)}
+        if p["status"] == "zugeordnet":
+            continue
+        # 7. Tanken vor dem Fahrtenbuch → Verbrenner, Laden → E-Auto
+        if kat_allg in FAHRTENBUCH_KATEGORIEN and fb_gruppe.get("v" if kat_allg == "benzin" else "e"):
+            p.update(gruppe=fb_gruppe["v" if kat_allg == "benzin" else "e"], kategorie=kat_allg, von="fahrtenbuch",
+                     status="zugeordnet", grund="Tanken zum Verbrenner, Laden zum E-Auto (wie im Fahrtenbuch)")
+            continue
+        # 8. Typisch für eine Gruppe? Einzige passende Gruppe → zuordnen, sonst zur Entscheidung
+        relevant = bool(k) or (p["quelle"] == "konto" and (beobachtet_konto(p.get("kat_konto") or "") or (
+            kat_allg in BEOBACHTEN and not kategorie_aus_konto(p.get("kat_konto") or "")))) or (
+            p["quelle"] == "dok" and (beobachtet_konto(p.get("kat_konto") or "") or bool(p["vorschlag"])))
+        if not relevant:
+            continue
+        art_bedarf = _art_aus_konto(p.get("kat_konto") or "") or (
+            KAT[kat_allg]["arten"][0] if kat_allg and len(KAT[kat_allg]["arten"]) == 1 else None)
+        passend = [g for g in gruppen if g["art"] == art_bedarf] if art_bedarf else \
+            [g for g in gruppen if kat_allg and g["art"] in KAT[kat_allg]["arten"]]
+        if kat_allg and len(passend) == 1 and (art_bedarf or kat_allg not in ("anwalt", KATEGORIE_SONSTIGES)):
+            p.update(gruppe=passend[0]["id"], kategorie=_kategorie_fuer(p, passend[0]["art"]) or kat_allg,
+                     von="einzig", status="zugeordnet", grund=VON_TEXT["einzig"])
+            continue
+        if not p["vorschlag"] and passend:
+            p["vorschlag"] = {"gruppe": passend[0]["id"] if len(passend) == 1 else None,
+                              "kategorie": kat_allg, "grund": f"typisch für {KAT[kat_allg]['name']}" if kat_allg else ""}
+        p["status"] = "offen"
+        p["grund"] = "noch keiner Gruppe zugeordnet"
+    return posten
+
+
+def zuordnung_setzen(sp: dict[str, Any], keys: list[str], *, gruppe: str | None = None, kategorie: str | None = None,
+                     aus: bool = False, zurueck: bool = False, zeit: str = "") -> dict[str, Any]:
+    """Zuordnung von Hand für einen oder mehrere Posten (Schlüssel quelle:id)."""
+    keys = [k for k in keys if _KEY.match(str(k))]
+    if not keys:
+        return {"ok": False, "fehler": "Kein gültiger Posten."}
+    if zurueck:
+        for k in keys:
+            sp["zuordnungen"].pop(k, None)
+        return {"ok": True, "text": "Zuordnung zurückgesetzt – es gilt wieder die automatische."}
+    if aus:
+        for k in keys:
+            sp["zuordnungen"][k] = {"aus": True, "zeit": zeit}
+        return {"ok": True, "text": "Ausgeschlossen – zählt nicht mehr mit."}
+    gid = gruppe_finden(gruppe, sp["gruppen"])
+    if not gid:
+        return {"ok": False, "fehler": "Bitte eine Gruppe wählen."}
+    art = _art(sp["gruppen"], gid)
+    kid = kategorie_finden(kategorie, art) if kategorie else None
+    if kategorie and not kid:
+        return {"ok": False, "fehler": f"Die Kategorie „{txt(kategorie, 40)}“ gibt es nicht."}
+    for k in keys:
+        sp["zuordnungen"][k] = {"gruppe": gid, **({"kategorie": kid} if kid else {}), "zeit": zeit}
+    g = _gruppe(sp["gruppen"], gid)
+    return {"ok": True, "gruppe": gid, "kategorie": kid,
+            "text": f"Zu „{g['name']}“{' · ' + kategorie_name(kid) if kid else ''} zugeordnet."}
+
+
+def regel_anlegen(sp: dict[str, Any], art: str, wert: str, *, name: str = "", gruppe: str = "", kategorie: str = "",
+                  aus: bool = False, zeit: str = "") -> dict[str, Any]:
+    if art not in REGEL_ARTEN or not txt(wert, 120):
+        return {"ok": False, "fehler": "Regel ohne Merkmal."}
+    if not aus and not _gruppe(sp["gruppen"], gruppe):
+        return {"ok": False, "fehler": "Regel ohne Gruppe."}
+    # gleiche Regel ersetzen
+    sp["regeln"] = [r for r in sp["regeln"] if not (r["art"] == art and norm(r["wert"]) == norm(wert))]
+    if len(sp["regeln"]) >= MAX_REGELN:
+        sp["regeln"] = sp["regeln"][1:]
+    r = {"id": neue_id("r"), "art": art, "wert": txt(wert, 120), "name": txt(name, 120) or txt(wert, 120),
+         "gruppe": "" if aus else gruppe, "kategorie": "" if aus else (kategorie or ""), "aus": bool(aus), "zeit": zeit}
+    sp["regeln"].append(r)
+    return {"ok": True, "regel": r}
+
+
+# ---------------------------------------------------------------- Verteilen und Auswerten
+
+def anteile(p: dict[str, Any]) -> list[tuple[str, float]]:
+    """Wie ein Posten auf Monate fällt – „verteilt“: Jahresbeiträge (Zeitraum vom Beleg oder Jahresbeitrag ohne
+    Zeitraum) auf ihre Monate, alles andere auf den Monat der Zahlung."""
+    betrag = p.get("betrag")
+    if betrag is None:
+        return []
+    mo = p.get("monat_fest") or monat(p["datum"])
+    zr = p.get("zeitraum")
+    if zr:
+        monate = monate_zwischen(zr["von"], zr["bis"])
+    elif p.get("jahr"):
+        monate = monate_zwischen(mo, monat_plus(mo, 11))
+    else:
+        return [(mo, float(betrag))]
+    teil = float(betrag) / len(monate)
+    return [(m, teil) for m in monate]
+
+
+def jahresbeitrag_erkennen(posten: list[dict[str, Any]]) -> None:
+    """Markiert Jahresbeiträge (für „verteilt“): Kategorie mit typischen Jahresbeiträgen und höchstens eine Zahlung
+    desselben Vertrags bzw. Empfängers innerhalb von 300 Tagen."""
+    nach: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for p in posten:
+        if p.get("status") != "zugeordnet" or p.get("zeitraum") or p["quelle"] == "hand":
+            continue
+        if not KAT.get(p.get("kategorie") or "", {}).get("jaehrlich"):
+            continue
+        schluessel = p.get("vertrag") or norm(p.get("name")) or p["key"]
+        nach.setdefault((p["gruppe"], schluessel), []).append(p)
+    for liste in nach.values():
+        liste.sort(key=lambda x: x["datum"])
+        for i, p in enumerate(liste):
+            nachbarn = [x for j, x in enumerate(liste) if j != i and abs(
+                (date.fromisoformat(x["datum"]) - date.fromisoformat(p["datum"])).days) < 300]
+            p["jahr"] = not nachbarn
+
+
+def _leer_stat() -> dict[str, Any]:
+    return {"summe": 0.0, "anzahl": 0, "kategorien": {}, "erstattungen": 0.0}
+
+
+def auswerten(posten: list[dict[str, Any]], gruppen: list[dict[str, Any]], fahrtenbuch: dict[str, Any] | None,
+              heute: date, ab: str) -> dict[str, Any]:
+    """Summen je Gruppe und Kategorie – je Jahr und gesamt –, Monatsreihen (Zahlungen und verteilt), Durchschnitte und
+    bei Fahrzeugen die Kosten je km (nur Monate, für die das Fahrtenbuch km kennt)."""
+    jetzt_m = monat(heute.isoformat())
+    gezaehlt = [p for p in posten if p.get("status") == "zugeordnet" and p.get("betrag") is not None]
+    km_je: dict[str, dict[str, float]] = {"e": {}, "v": {}}
+    for m in (fahrtenbuch or {}).get("monate") or []:
+        mo = str(m.get("monat") or "")
+        for s in ("e", "v"):
+            km = (m.get(s) or {}).get("km")
+            if _MONAT.match(mo) and isinstance(km, (int, float)) and km > 0:
+                km_je[s][mo] = float(km)
+    erst = min([monat(p["datum"]) for p in gezaehlt] + [monat(ab)], default=jetzt_m)
+    alle_monate = monate_zwischen(erst, max(jetzt_m, max((monat(p["datum"]) for p in gezaehlt), default=jetzt_m)))
+    jahre = sorted({m[:4] for m in alle_monate}, reverse=True)
+
+    def statistik(liste: list[dict[str, Any]], nach: str, fb: str = "") -> dict[str, Any]:
+        aus: dict[str, Any] = {"jahre": {}, "monate": {}, "monate_verteilt": {}}
+        for p in liste:
+            mo = p.get("monat_fest") or monat(p["datum"])
+            schl = p[nach]
+            aus["monate"].setdefault(mo, {})
+            aus["monate"][mo][schl] = aus["monate"][mo].get(schl, 0.0) + p["betrag"]
+            for m, teil in anteile(p):
+                aus["monate_verteilt"].setdefault(m, {})
+                aus["monate_verteilt"][m][schl] = aus["monate_verteilt"][m].get(schl, 0.0) + teil
+            for j in (mo[:4], "alle"):
+                s = aus["jahre"].setdefault(j, _leer_stat())
+                s["summe"] += p["betrag"]
+                s["anzahl"] += 1
+                s["kategorien"][schl] = s["kategorien"].get(schl, 0.0) + p["betrag"]
+                if p["betrag"] < 0:
+                    s["erstattungen"] += -p["betrag"]
+        erster = min((p.get("monat_fest") or monat(p["datum"]) for p in liste), default=None)
+        for j, s in aus["jahre"].items():
+            if j == "alle":
+                von, bis = max(erster or monat(ab), monat(ab)), jetzt_m
+            else:
+                von, bis = max(f"{j}-01", erster or f"{j}-01", monat(ab)), min(f"{j}-12", jetzt_m)
+            n = len(monate_zwischen(von, bis)) or 1
+            s["monate_n"] = n
+            s["oe_monat"] = r2(s["summe"] / n)
+            s["oe_jahr"] = r2(s["summe"] / n * 12)
+            s["summe"] = r2(s["summe"])
+            s["erstattungen"] = r2(s["erstattungen"])
+            s["kategorien"] = {k: r2(v) for k, v in sorted(s["kategorien"].items(), key=lambda x: -x[1])}
+            if fb and km_je.get(fb):
+                monate_km = [m for m in km_je[fb] if j == "alle" or m.startswith(j)]
+                km = sum(km_je[fb][m] for m in monate_km)
+                kosten = sum(sum(aus["monate_verteilt"].get(m, {}).values()) for m in monate_km)
+                if km >= 100:
+                    s["km"] = round(km)
+                    s["eur_km"] = round(kosten / km, 3)
+                    s["km_monate"] = sorted(monate_km)
+                    s["km_kosten"] = r2(kosten)
+        for art in ("monate", "monate_verteilt"):
+            aus[art] = {m: {k: r2(v) for k, v in x.items()} for m, x in sorted(aus[art].items())}
+        return aus
+
+    erg: dict[str, Any] = {"jahre": jahre, "monate": alle_monate, "gruppen": {}}
+    for g in gruppen:
+        liste = [p for p in gezaehlt if p["gruppe"] == g["id"]]
+        erg["gruppen"][g["id"]] = statistik(liste, "kategorie", g.get("fahrtenbuch") or "")
+        erg["gruppen"][g["id"]]["chronik"] = sum(1 for p in posten if p.get("status") == "zugeordnet" and
+                                                  p["gruppe"] == g["id"] and p.get("betrag") is None)
+    erg["gesamt"] = statistik(gezaehlt, "gruppe")
+    return erg
+
+
+# ---------------------------------------------------------------- Zu entscheiden (peBs Assistent)
+
+def _vorschlag_text(v: dict[str, Any] | None, gruppen: list[dict[str, Any]]) -> str:
+    if not v:
+        return ""
+    g = _gruppe(gruppen, v.get("gruppe"))
+    teile = [g["name"] if g else v.get("name") or ""]
+    if v.get("kategorie"):
+        teile.append(kategorie_name(v["kategorie"]))
+    return " · ".join(t for t in teile if t)
+
+
+def entscheidungen(posten: list[dict[str, Any]], sp: dict[str, Any], *, mit_verworfen: bool = False
+                   ) -> dict[str, Any]:
+    """Einträge für „Zu entscheiden“ im peBs Assistent: offene Posten, Buchungen eines Vertrags zusammengefasst."""
+    gruppen = [g for g in sp["gruppen"] if not g.get("aus")]
+    optionen_g = [{"wert": g["id"], "name": g["name"]} for g in gruppen]
+    namen = ", ".join(g["name"] for g in gruppen)
+    offen = sorted((p for p in posten if p.get("status") == "offen"), key=lambda p: p["datum"], reverse=True)
+    eintraege: list[dict[str, Any]] = []
+    vertraege: dict[str, list[dict[str, Any]]] = {}
+    for p in offen:
+        if p["quelle"] == "konto" and p.get("vertrag"):
+            vertraege.setdefault(p["vertrag"], []).append(p)
+    gesehen: set[str] = set()
+    for p in offen:
+        if p["quelle"] == "konto" and p.get("vertrag"):
+            if p["vertrag"] in gesehen:
+                continue
+            gesehen.add(p["vertrag"])
+            liste = vertraege[p["vertrag"]]
+            summe = r2(sum(x["betrag"] or 0 for x in liste))
+            titel = p.get("vertrag_name") or p.get("titel")
+            unter = " · ".join(x for x in (
+                f"Vertrag mit {len(liste)} Zahlung{'en' if len(liste) != 1 else ''} seit {_datum_de(liste[-1]['datum'])}"
+                f" ({_euro(summe)})" if len(liste) > 1 else "Vertrag", p.get("kat_konto") or "") if x)
+            e = _entscheidung(f"v:{p['vertrag']}", p, titel, unter, optionen_g, namen, gruppen, regel=False)
+            e["hinweis"] = " ".join(x for x in (e["hinweis"], "Gilt für alle Zahlungen dieses Vertrags.") if x)
+            eintraege.append(e)
+        else:
+            unter = " · ".join(x for x in (p.get("unter"), p.get("kat_konto")) if x)
+            eintraege.append(_entscheidung(p["key"], p, p["titel"], unter, optionen_g, namen, gruppen,
+                                           regel=bool(p.get("name"))))
+        if len(eintraege) >= ZU_ENTSCHEIDEN_MAX:
+            break
+    verworfen: list[dict[str, Any]] = []
+    if mit_verworfen:
+        aus = sorted((p for p in posten if p.get("status") == "aus" and p.get("von") == "hand"),
+                     key=lambda p: p["datum"], reverse=True)[:30]
+        for p in aus:
+            verworfen.append({"id": p["key"], "datum": p["datum"], "titel": p["titel"], "unter": p.get("unter") or "",
+                              "betrag": p.get("betrag"), "hinweis": "ausgeschlossen",
+                              "aktionen": [{"key": "wiederherstellen", "name": "Wiederherstellen",
+                                            "icon": "mdi:restore", "haupt": True}]})
+        for r in reversed(sp["regeln"]):
+            g = _gruppe(sp["gruppen"], r.get("gruppe"))
+            ziel = "nicht mitzählen" if r.get("aus") else (g["name"] if g else "?") + (
+                f" · {kategorie_name(r['kategorie'])}" if r.get("kategorie") else "")
+            verworfen.append({"id": f"regel:{r['id']}", "art": "regel", "titel": r.get("name") or r["wert"],
+                              "unter": f"{REGEL_ART_NAME[r['art']]} → {ziel}",
+                              "aktionen": [{"key": "regel_loeschen", "name": "Regel löschen", "icon": "mdi:delete-outline",
+                                            "frage": "Regel löschen? Die Posten kommen wieder unter „Zu entscheiden“."}]})
+    return {"eintraege": eintraege, "verworfen": verworfen, "anzahl": len(offen)}
+
+
+def _entscheidung(eid: str, p: dict[str, Any], titel: str, unter: str, optionen_g: list[dict[str, Any]], namen: str,
+                  gruppen: list[dict[str, Any]], *, regel: bool) -> dict[str, Any]:
+    v = p.get("vorschlag") or {}
+    vg = v.get("gruppe") if _gruppe(gruppen, v.get("gruppe")) else None
+    vk = v.get("kategorie") if v.get("kategorie") in KAT else None
+    art = _art(gruppen, vg)
+    optionen_k = [{"wert": k["id"], "name": k["name"]} for k in kategorien_fuer(art)]
+    felder = [
+        {"key": "gruppe", "name": "Gruppe", "typ": "auswahl", "optionen": optionen_g, "pflicht": True,
+         "wert": vg or "", "hinweis": f"Gruppen: {namen}" if namen else ""},
+        {"key": "kategorie", "name": "Kategorie", "typ": "auswahl",
+         "optionen": [{"wert": "", "name": "automatisch"}] + optionen_k, "wert": vk or "",
+         "hinweis": "leer = automatisch"},
+    ]
+    if regel:
+        felder.append({"key": "regel", "name": f"Künftig alles von „{txt(p.get('name'), 40)}“ so zuordnen",
+                       "typ": "ja_nein", "wert": False})
+    aktionen: list[dict[str, Any]] = []
+    if vg:
+        aktionen.append({"key": "vorschlag", "name": _vorschlag_text({"gruppe": vg, "kategorie": vk}, gruppen),
+                         "icon": "mdi:check", "haupt": True})
+    aktionen.append({"key": "zuordnen", "name": "Andere Gruppe …" if vg else "Zuordnen …",
+                     "icon": "mdi:folder-arrow-right-outline", "formular": True, "haupt": not vg})
+    aktionen.append({"key": "aus", "name": "Zählt nicht mit", "icon": "mdi:close-circle-outline"})
+    hinweis = v.get("grund") or ""
+    if vg:
+        hinweis = f"Vorschlag: {_vorschlag_text({'gruppe': vg, 'kategorie': vk}, gruppen)}" + (
+            f" ({hinweis})" if hinweis else "")
+    return {"id": eid, "datum": p["datum"], "titel": txt(titel, 120), "unter": txt(unter, 200),
+            "betrag": p.get("betrag"), "hinweis": hinweis, "paperless_id": p.get("paperless_id"),
+            "felder": felder, "aktionen": aktionen}
+
+
+def _euro(x: float | None) -> str:
+    if x is None:
+        return ""
+    s = f"{abs(x):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{'−' if x < 0 else ''}{s} €"
+
+
+def _datum_de(iso: str) -> str:
+    return f"{iso[8:10]}.{iso[5:7]}.{iso[:4]}" if len(iso or "") >= 10 else ""
+
+
+def entscheiden(sp: dict[str, Any], posten: list[dict[str, Any]], eid: str, aktion: str, werte: dict[str, Any],
+                zeit: str = "") -> dict[str, Any]:
+    """Entscheidung aus dem peBs Assistent anwenden. eid: Posten-Schlüssel, „v:<Vertrag>“ oder „regel:<id>“."""
+    werte = werte if isinstance(werte, dict) else {}
+    if eid.startswith("regel:"):
+        if aktion != "regel_loeschen":
+            return {"ok": False, "fehler": "Unbekannte Aktion."}
+        rid = eid.split(":", 1)[1]
+        vorher = len(sp["regeln"])
+        sp["regeln"] = [r for r in sp["regeln"] if r["id"] != rid]
+        return {"ok": vorher != len(sp["regeln"]), "text": "Regel gelöscht.", "fehler": "Diese Regel gibt es nicht."}
+    if eid.startswith("v:"):
+        vertrag = eid[2:]
+        liste = [p for p in posten if p.get("vertrag") == vertrag and p["quelle"] == "konto"]
+        if not liste:
+            return {"ok": False, "fehler": "Diesen Vertrag gibt es nicht mehr."}
+        p = max(liste, key=lambda x: x["datum"])
+        name = p.get("vertrag_name") or p.get("titel") or vertrag
+        if aktion == "aus":
+            regel_anlegen(sp, "vertrag", vertrag, name=name, aus=True, zeit=zeit)
+            return {"ok": True, "text": f"„{name}“ zählt nicht mit (gilt für alle Zahlungen dieses Vertrags)."}
+        g, k = _wahl(p, aktion, werte, sp)
+        if not g:
+            return {"ok": False, "fehler": "Bitte eine Gruppe wählen."}
+        r = regel_anlegen(sp, "vertrag", vertrag, name=name, gruppe=g, kategorie=k or "", zeit=zeit)
+        if not r["ok"]:
+            return r
+        return {"ok": True, "text": f"„{name}“ → {_vorschlag_text({'gruppe': g, 'kategorie': k}, sp['gruppen'])} "
+                                    "(alle Zahlungen dieses Vertrags)."}
+    p = next((x for x in posten if x["key"] == eid), None)
+    if p is None and aktion != "wiederherstellen":
+        return {"ok": False, "fehler": "Diesen Posten gibt es nicht mehr."}
+    if aktion == "wiederherstellen":
+        sp["zuordnungen"].pop(eid, None)
+        return {"ok": True, "text": "Wiederhergestellt."}
+    if aktion == "aus":
+        return zuordnung_setzen(sp, [eid], aus=True, zeit=zeit)
+    g, k = _wahl(p, aktion, werte, sp)
+    if not g:
+        return {"ok": False, "fehler": "Bitte eine Gruppe wählen."}
+    if werte.get("regel") and p.get("name"):
+        regel_anlegen(sp, "name", p["name"], name=p["name"], gruppe=g, kategorie=k or "", zeit=zeit)
+        sp["zuordnungen"].pop(eid, None)
+        return {"ok": True, "text": f"Alles von „{p['name']}“ → "
+                                    f"{_vorschlag_text({'gruppe': g, 'kategorie': k}, sp['gruppen'])}."}
+    return zuordnung_setzen(sp, [eid], gruppe=g, kategorie=k, zeit=zeit)
+
+
+def _wahl(p: dict[str, Any], aktion: str, werte: dict[str, Any], sp: dict[str, Any]) -> tuple[str | None, str | None]:
+    if aktion == "vorschlag":
+        v = p.get("vorschlag") or {}
+        return (v.get("gruppe") if _gruppe(sp["gruppen"], v.get("gruppe")) else None,
+                v.get("kategorie") if v.get("kategorie") in KAT else None)
+    g = gruppe_finden(werte.get("gruppe"), sp["gruppen"])
+    k = kategorie_finden(werte.get("kategorie"), _art(sp["gruppen"], g)) if g and werte.get("kategorie") else None
+    return g, k
+
+
+# ---------------------------------------------------------------- für den peBs Assistent
+
+def gruppen_fuer_claude(sp: dict[str, Any]) -> dict[str, Any]:
+    """Gruppen und Kategorien für die Auswertung durch Claude (Feld „kosten“)."""
+    gruppen = [g for g in sp["gruppen"] if not g.get("aus")]
+    return {
+        "gruppen": [{"id": g["id"], "name": g["name"], "art": ARTEN[g["art"]]["name"],
+                     **({"stichwoerter": g["stichwoerter"]} if g.get("stichwoerter") else {}),
+                     **({"notiz": g["notiz"]} if g.get("notiz") else {})} for g in gruppen],
+        "kategorien": [{"id": k["id"], "name": k["name"], "fuer": [ARTEN[a]["name"] for a in k["arten"]]}
+                       for k in KATEGORIEN],
+    }
+
+
+def zuordnungen_fuer_dokumente(posten: list[dict[str, Any]], sp: dict[str, Any], ids: list[str] | None = None
+                               ) -> dict[str, Any]:
+    """Je Dokument des Assistenten: Gruppe, Kategorie und Stand (für den Chip in dessen Karte)."""
+    aus: dict[str, Any] = {}
+    for p in posten:
+        if p["quelle"] != "dok" or (ids is not None and p["dok"] not in ids):
+            continue
+        if p["status"] not in ("zugeordnet", "offen", "aus"):
+            continue
+        g = _gruppe(sp["gruppen"], p.get("gruppe"))
+        aus[p["dok"]] = {"key": p["key"], "status": p["status"], "von": p.get("von") or "",
+                         "gruppe": p.get("gruppe") or "", "gruppe_name": g["name"] if g else "",
+                         "icon": g["icon"] if g else "mdi:help-circle-outline",
+                         "kategorie": p.get("kategorie") or "", "kategorie_name": kategorie_name(p.get("kategorie")),
+                         "betrag": p.get("betrag")}
+    return aus

@@ -1,0 +1,248 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "peBs cost overview",
+        "description": "Collects expenses per group (vehicles, house …) from peBs Assistent, peBs Kontoauszüge and the logbook. Settings and groups are in the card."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "services": {
+    "daten": {
+      "name": "Read data",
+      "description": "Everything for the card: groups, items, totals, charts (response only).",
+      "fields": {}
+    },
+    "aktualisieren": {
+      "name": "Refresh",
+      "description": "Read receipts, bookings and logbook again and reassign.",
+      "fields": {}
+    },
+    "zuordnen": {
+      "name": "Assign",
+      "description": "Assign items to a group and category, exclude them or reset to automatic – optionally as a rule for future items.",
+      "fields": {
+        "key": {
+          "name": "Item",
+          "description": "Key of the item, e.g. dok:… or konto:…"
+        },
+        "keys": {
+          "name": "Items",
+          "description": "List of keys"
+        },
+        "gruppe": {
+          "name": "Group",
+          "description": "Id or name of the group"
+        },
+        "kategorie": {
+          "name": "Category",
+          "description": "Id or name of the category (empty = automatic)"
+        },
+        "aus": {
+          "name": "Exclude",
+          "description": "Does not count"
+        },
+        "zurueck": {
+          "name": "Reset",
+          "description": "Remove own assignment – automatic applies again"
+        },
+        "regel": {
+          "name": "As rule",
+          "description": "vertrag, name or text: then applies to all matching items"
+        },
+        "text": {
+          "name": "Rule text",
+          "description": "Words that must appear in the item (with regel = text)"
+        }
+      }
+    },
+    "eintrag": {
+      "name": "Own entry",
+      "description": "Create, change or delete an entry without receipt – without amount it is a log entry.",
+      "fields": {
+        "id": {
+          "name": "Id",
+          "description": "To change or delete"
+        },
+        "datum": {
+          "name": "Date",
+          "description": "YYYY-MM-DD"
+        },
+        "gruppe": {
+          "name": "Group",
+          "description": "Id or name"
+        },
+        "kategorie": {
+          "name": "Category",
+          "description": "Id or name"
+        },
+        "betrag": {
+          "name": "Amount",
+          "description": "In euro; empty = log only"
+        },
+        "was": {
+          "name": "What",
+          "description": "What was done or what it was"
+        },
+        "km": {
+          "name": "Odometer",
+          "description": "For vehicles"
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Free text"
+        },
+        "jahr": {
+          "name": "Annual fee",
+          "description": "Spread over 12 months"
+        },
+        "loeschen": {
+          "name": "Delete",
+          "description": "Delete entry"
+        }
+      }
+    },
+    "gruppe": {
+      "name": "Group",
+      "description": "Create, change, hide or delete a group.",
+      "fields": {
+        "id": {
+          "name": "Id",
+          "description": "To change or delete"
+        },
+        "name": {
+          "name": "Name",
+          "description": "E.g. car, house"
+        },
+        "art": {
+          "name": "Kind",
+          "description": "fahrzeug, haus or sonstiges"
+        },
+        "icon": {
+          "name": "Icon",
+          "description": "mdi:…"
+        },
+        "fahrtenbuch": {
+          "name": "Vehicle in logbook",
+          "description": "e = electric car, v = combustion car"
+        },
+        "stichwoerter": {
+          "name": "Keywords",
+          "description": "Comma separated, e.g. licence plate"
+        },
+        "konto": {
+          "name": "Account categories",
+          "description": "Comma separated"
+        },
+        "notiz": {
+          "name": "Note",
+          "description": "Free text"
+        },
+        "aus": {
+          "name": "Hidden",
+          "description": "Hide group"
+        },
+        "nach": {
+          "name": "Position",
+          "description": "Move to this position"
+        },
+        "loeschen": {
+          "name": "Delete",
+          "description": "Delete group"
+        }
+      }
+    },
+    "regel": {
+      "name": "Rule",
+      "description": "Delete a rule.",
+      "fields": {
+        "id": {
+          "name": "Id",
+          "description": "Id of the rule"
+        },
+        "loeschen": {
+          "name": "Delete",
+          "description": "Delete rule"
+        }
+      }
+    },
+    "notiz": {
+      "name": "Note",
+      "description": "Set or remove a note on an item.",
+      "fields": {
+        "key": {
+          "name": "Item",
+          "description": "Key of the item"
+        },
+        "text": {
+          "name": "Text",
+          "description": "Empty = remove note"
+        }
+      }
+    },
+    "einstellungen": {
+      "name": "Settings",
+      "description": "From when items count.",
+      "fields": {
+        "ab": {
+          "name": "From",
+          "description": "YYYY-MM-DD"
+        }
+      }
+    },
+    "gruppen": {
+      "name": "Groups",
+      "description": "Groups and categories for the evaluation by Claude (response only).",
+      "fields": {}
+    },
+    "zuordnungen": {
+      "name": "Assignments",
+      "description": "Group and category per document of peBs Assistent (response only).",
+      "fields": {
+        "dokumente": {
+          "name": "Documents",
+          "description": "Document ids (empty = all)"
+        }
+      }
+    },
+    "assistent_offen": {
+      "name": "To decide",
+      "description": "For peBs Assistent: items without group (response only).",
+      "fields": {
+        "mit_verworfen": {
+          "name": "With discarded",
+          "description": "Also excluded items and rules"
+        }
+      }
+    },
+    "assistent_entscheiden": {
+      "name": "Decide",
+      "description": "For peBs Assistent: apply a decision.",
+      "fields": {
+        "gruppe": {
+          "name": "Group",
+          "description": "Group of entries (zuordnen)"
+        },
+        "id": {
+          "name": "Entry",
+          "description": "Id of the entry"
+        },
+        "aktion": {
+          "name": "Action",
+          "description": "vorschlag, zuordnen, aus, wiederherstellen, regel_loeschen"
+        },
+        "werte": {
+          "name": "Values",
+          "description": "gruppe, kategorie, regel"
+        },
+        "trotzdem": {
+          "name": "Anyway",
+          "description": "Skip the question"
+        }
+      }
+    }
+  }
+}

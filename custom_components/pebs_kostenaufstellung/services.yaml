@@ -1,0 +1,185 @@
+daten:
+
+aktualisieren:
+
+zuordnen:
+  fields:
+    key:
+      example: "dok:d1234abcd"
+      selector:
+        text:
+    keys:
+      selector:
+        object:
+    gruppe:
+      example: "Kombi"
+      selector:
+        text:
+    kategorie:
+      example: "reifen"
+      selector:
+        text:
+    aus:
+      selector:
+        boolean:
+    zurueck:
+      selector:
+        boolean:
+    regel:
+      selector:
+        select:
+          options:
+            - vertrag
+            - name
+            - text
+    text:
+      selector:
+        text:
+
+eintrag:
+  fields:
+    id:
+      selector:
+        text:
+    datum:
+      example: "2026-12-18"
+      selector:
+        text:
+    gruppe:
+      selector:
+        text:
+    kategorie:
+      selector:
+        text:
+    betrag:
+      example: 49.9
+      selector:
+        number:
+          min: -100000
+          max: 1000000
+          step: 0.01
+          mode: box
+    was:
+      example: "Radmuttern nachgezogen"
+      selector:
+        text:
+    km:
+      selector:
+        number:
+          min: 0
+          max: 5000000
+          mode: box
+    notiz:
+      selector:
+        text:
+    jahr:
+      selector:
+        boolean:
+    loeschen:
+      selector:
+        boolean:
+
+gruppe:
+  fields:
+    id:
+      selector:
+        text:
+    name:
+      example: "Kombi"
+      selector:
+        text:
+    art:
+      selector:
+        select:
+          options:
+            - fahrzeug
+            - haus
+            - sonstiges
+    icon:
+      example: "mdi:car"
+      selector:
+        text:
+    fahrtenbuch:
+      example: "v"
+      selector:
+        text:
+    stichwoerter:
+      selector:
+        text:
+    konto:
+      selector:
+        text:
+    notiz:
+      selector:
+        text:
+    aus:
+      selector:
+        boolean:
+    nach:
+      selector:
+        number:
+          min: 0
+          max: 30
+          mode: box
+    loeschen:
+      selector:
+        boolean:
+
+regel:
+  fields:
+    id:
+      required: true
+      selector:
+        text:
+    loeschen:
+      selector:
+        boolean:
+
+notiz:
+  fields:
+    key:
+      required: true
+      selector:
+        text:
+    text:
+      selector:
+        text:
+
+einstellungen:
+  fields:
+    ab:
+      example: "2025-01-01"
+      selector:
+        text:
+
+gruppen:
+
+zuordnungen:
+  fields:
+    dokumente:
+      selector:
+        object:
+
+assistent_offen:
+  fields:
+    mit_verworfen:
+      selector:
+        boolean:
+
+assistent_entscheiden:
+  fields:
+    gruppe:
+      selector:
+        text:
+    id:
+      selector:
+        text:
+    aktion:
+      selector:
+        text:
+    werte:
+      selector:
+        object:
+    trotzdem:
+      selector:
+        boolean:

@@ -1,0 +1,374 @@
+"""Ablauf in Home Assistant: Quellen lesen, Posten zuordnen, auswerten, Dienste und Entscheidungen."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+import copy
+from datetime import timedelta
+import logging
+import time
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from . import logik, quellen
+from .const import (
+    ARTEN,
+    ASSISTENT_SIGNAL,
+    FAHRTENBUCH_SIGNAL,
+    INTERVALL_MIN,
+    KARTE_TYP,
+    KATEGORIEN,
+    KONTO_EREIGNIS,
+    KONTO_SIGNAL,
+    NACHLAUF_S,
+    NAME,
+    SIGNAL_NEU,
+    SPEICHER_SCHLUESSEL,
+    SPEICHER_VERSION,
+    START_VERZOEGERUNG_S,
+    VERSION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+ORTE_S = 10 * 60
+
+
+def _kartentypen(knoten: Any, tiefe: int = 0) -> Any:
+    """Typen aller Karten unter einer Ansicht (auch in Abschnitten, Stapeln und bedingten Karten)."""
+    if tiefe > 10:
+        return
+    if isinstance(knoten, list):
+        for x in knoten:
+            yield from _kartentypen(x, tiefe + 1)
+    elif isinstance(knoten, dict):
+        if tiefe and isinstance(knoten.get("type"), str):
+            yield knoten["type"]
+        for wert in knoten.values():
+            if isinstance(wert, (dict, list)):
+                yield from _kartentypen(wert, tiefe + 1)
+
+
+class Kern:
+    """Hält Speicher, Quellen und Ergebnis der Kostenaufstellung."""
+
+    def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
+        self.hass = hass
+        self.entry = entry
+        self.store: Store = Store(hass, SPEICHER_VERSION, SPEICHER_SCHLUESSEL)
+        self.sp: dict[str, Any] = {}
+        self.q: dict[str, Any] = {"konto": [], "dokumente": [], "fahrtenbuch": {}}
+        self.stand: dict[str, Any] = {"zeit": None, "laeuft": False, "fehler": [], "quellen": {}}
+        self.posten: list[dict[str, Any]] = []
+        self.statistik: dict[str, Any] = {}
+        self._abmelden: list[Callable[[], None]] = []
+        self._sperre = asyncio.Lock()
+        self._nachlauf: dict[str, Callable[[], None]] = {}  # Quelle → geplantes Neulesen
+        self._orte: dict[str, Any] = {}
+        self._orte_zeit = 0.0
+
+    # ------------------------------------------------------------ Start und Speicher
+
+    async def async_laden(self) -> None:
+        self.sp = logik.speicher_sauber(await self.store.async_load(), dt_util.now().date())
+        await self._rechnen()
+
+    async def async_start(self) -> None:
+        self._abmelden.append(async_call_later(self.hass, START_VERZOEGERUNG_S, self._zeitplan))
+        self._abmelden.append(async_track_time_interval(self.hass, self._zeitplan, timedelta(minutes=INTERVALL_MIN)))
+        # Neues in einer Quelle: nur diese neu lesen – gesammelt (der Assistent meldet sich z. B. nach jedem Mailabruf)
+        for signal, teil in ((KONTO_SIGNAL, "konto"), (ASSISTENT_SIGNAL, "dok"), (FAHRTENBUCH_SIGNAL, "fb")):
+            self._abmelden.append(async_dispatcher_connect(
+                self.hass, signal, callback(lambda *_a, t=teil: self._anstossen(t))))
+        self._abmelden.append(self.hass.bus.async_listen(KONTO_EREIGNIS, callback(lambda _e: self._anstossen("konto"))))
+
+    @callback
+    def async_stop(self) -> None:
+        for weg in self._abmelden:
+            weg()
+        self._abmelden.clear()
+        for weg in self._nachlauf.values():
+            weg()
+        self._nachlauf.clear()
+
+    def _speichern(self) -> None:
+        self.store.async_delay_save(lambda: self.sp, 2)
+
+    @callback
+    def _anstossen(self, teil: str) -> None:
+        """Eine Quelle hat Neues – kurz sammeln, dann nur sie neu lesen (das Fahrtenbuch meldet sich oft)."""
+        if teil in self._nachlauf:
+            return  # schon geplant
+        warten = NACHLAUF_S * (6 if teil == "fb" else 1)
+
+        async def los(_jetzt: Any = None) -> None:
+            self._nachlauf.pop(teil, None)
+            await self.aktualisieren(f"neu:{teil}", teile={teil})
+
+        self._nachlauf[teil] = async_call_later(self.hass, warten, los)
+
+    async def _zeitplan(self, *_: Any) -> None:
+        await self.aktualisieren("zeitplan")
+
+    # ------------------------------------------------------------ Lesen und Rechnen
+
+    async def aktualisieren(self, grund: str = "hand", teile: set[str] | None = None) -> dict[str, Any]:
+        """Quellen lesen (teile: konto, dok, fb – ohne: alle) und neu rechnen. Läuft schon eine, wird gewartet."""
+        async with self._sperre:
+            teile = teile or {"konto", "dok", "fb"}
+            self.stand["laeuft"] = True
+            async_dispatcher_send(self.hass, SIGNAL_NEU)
+            fehler: list[str] = []
+            ab = self.sp["einstellungen"]["ab"]
+            stand: dict[str, Any] = dict(self.stand.get("quellen") or {})
+            if "fb" in teile:
+                try:
+                    fb = await quellen.fahrtenbuch_holen(self.hass)
+                    if fb.get("da"):
+                        self.q["fahrtenbuch"] = fb
+                    stand["fahrtenbuch"] = {"da": bool(fb.get("da")), "tankungen": len(fb.get("tankungen") or []),
+                                            "seit": fb.get("seit") or ""}
+                except quellen.QuelleFehler as err:
+                    fehler.append(str(err))
+            if not self.sp.get("gestartet"):
+                if not self.sp["gruppen"]:
+                    self.sp["gruppen"] = logik.gruppen_start((self.q.get("fahrtenbuch") or {}).get("namen"))
+                self.sp["gestartet"] = True
+                self._speichern()
+            if "dok" in teile:
+                try:
+                    dok = await quellen.dokumente_holen(self.hass, ab)
+                    if dok.get("da") and not dok.get("alt"):
+                        self.q["dokumente"] = dok["dokumente"]
+                    stand["assistent"] = {"da": bool(dok.get("da")), "alt": bool(dok.get("alt")),
+                                          "dokumente": len(dok.get("dokumente") or [])}
+                except quellen.QuelleFehler as err:
+                    fehler.append(str(err))
+            try:
+                ids = [str(b) for d in self.q["dokumente"] for b in d.get("buchungen") or []]
+                woerter = [w for g in self.sp["gruppen"] if not g.get("aus") for w in g.get("stichwoerter") or []]
+                # ohne neue Buchungen nur die Buchungen nachholen, die neue Belege bezahlt haben
+                ko = await quellen.konto_holen(self.hass, self.sp["gruppen"], ab, ids, woerter,
+                                               None if "konto" in teile else self.q["konto"])
+                if ko.get("da"):
+                    self.q["konto"] = ko["buchungen"]
+                stand["konto"] = {**(stand.get("konto") or {}), "da": bool(ko.get("da")),
+                                  "buchungen": len(ko.get("buchungen") or [])}
+                if "konto" in teile:
+                    stand["konto"]["kategorien"] = len(ko.get("kategorien") or [])
+            except quellen.QuelleFehler as err:
+                fehler.append(str(err))
+            await self._rechnen()
+            self.stand.update(zeit=dt_util.now().isoformat(timespec="seconds"), laeuft=False, fehler=fehler,
+                              quellen=stand, grund=grund)
+            if fehler:
+                _LOGGER.warning("%s: %s", NAME, "; ".join(fehler))
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+        return {"ok": not fehler, "fehler": "; ".join(fehler), **self._kurz()}
+
+    def _kurz(self) -> dict[str, Any]:
+        zaehl: dict[str, int] = {}
+        for p in self.posten:
+            zaehl[p["status"]] = zaehl.get(p["status"], 0) + 1
+        return {"posten": zaehl, "stand": self.stand.get("zeit")}
+
+    @staticmethod
+    def _rechnen_sync(q: dict[str, Any], sp: dict[str, Any], heute: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Posten bauen, zuordnen, auswerten (reine Logik auf einer Kopie – läuft im Hintergrund-Thread)."""
+        fb = q.get("fahrtenbuch") or {}
+        posten = logik.posten_bauen(q, sp, heute)
+        logik.zuordnen(posten, sp, fb.get("seit") or "")
+        logik.jahresbeitrag_erkennen(posten)
+        posten.sort(key=lambda p: (p["datum"], p["key"]), reverse=True)
+        statistik = logik.auswerten(posten, [g for g in sp["gruppen"] if not g.get("aus")], fb, heute,
+                                    sp["einstellungen"]["ab"])
+        return posten, statistik
+
+    async def _rechnen(self) -> None:
+        self._rechnung = getattr(self, "_rechnung", 0) + 1
+        nr = self._rechnung
+        posten, statistik = await self.hass.async_add_executor_job(
+            self._rechnen_sync, dict(self.q), copy.deepcopy(self.sp), dt_util.now().date())
+        if nr == self._rechnung:  # inzwischen neu gerechnet (z. B. nach einer Zuordnung) – das Neuere gilt
+            self.posten, self.statistik = posten, statistik
+
+    async def _nach_aenderung(self) -> None:
+        self._speichern()
+        await self._rechnen()
+        async_dispatcher_send(self.hass, SIGNAL_NEU)
+
+    # ------------------------------------------------------------ Ausgaben
+
+    def offen_anzahl(self) -> int:
+        return sum(1 for p in self.posten if p["status"] == "offen")
+
+    def daten(self) -> dict[str, Any]:
+        """Alles für die Karte."""
+        heute = dt_util.now().date()
+        sichtbar = [p for p in self.posten if p["status"] in ("zugeordnet", "offen", "aus")]
+        felder = ("key", "quelle", "datum", "betrag", "titel", "unter", "gruppe", "kategorie", "von", "status",
+                  "grund", "notiz", "dok", "paperless_id", "buchungen", "bezahlt", "km", "kat_konto", "vertrag_name",
+                  "zeitraum", "jahr", "aufgaben", "betrag_info", "status_zahlung", "name", "monat_fest", "vorschlag")
+        return {
+            "version": VERSION, "heute": heute.isoformat(), "stand": self.stand,
+            "gruppen": self.sp["gruppen"],
+            "arten": [{"id": k, **v} for k, v in ARTEN.items()],
+            "kategorien": [{k: x[k] for k in ("id", "name", "icon", "arten")} | {"jaehrlich": bool(x.get("jaehrlich"))}
+                           for x in KATEGORIEN],
+            "posten": [{k: p.get(k) for k in felder if p.get(k) not in (None, "", [], {})} for p in sichtbar],
+            "statistik": self.statistik,
+            "offen": self.offen_anzahl(),
+            "fahrtenbuch": {k: (self.q.get("fahrtenbuch") or {}).get(k) for k in ("da", "namen", "seit")},
+            "regeln": self.sp["regeln"],
+            "einstellungen": self.sp["einstellungen"],
+            "eintraege": len(self.sp["eintraege"]),
+        }
+
+    # ------------------------------------------------------------ Dienste
+
+    async def async_dienst(self, name: str, d: dict[str, Any]) -> dict[str, Any]:
+        jetzt = dt_util.now()
+        zeit = jetzt.isoformat(timespec="seconds")
+        if name == "daten":
+            return self.daten()
+        if name == "aktualisieren":
+            return await self.aktualisieren("hand")
+        if name == "gruppen":
+            return {"ok": True, **logik.gruppen_fuer_claude(self.sp)}
+        if name == "zuordnungen":
+            ids = [str(x) for x in d.get("dokumente") or []] if d.get("dokumente") is not None else None
+            return {"ok": True, "dokumente": logik.zuordnungen_fuer_dokumente(self.posten, self.sp, ids)}
+        if name == "assistent_offen":
+            e = logik.entscheidungen(self.posten, self.sp, mit_verworfen=bool(d.get("mit_verworfen")))
+            gruppen_text = ", ".join(g["name"] for g in self.sp["gruppen"] if not g.get("aus"))
+            return {"ok": True, "name": NAME, "gruppen": [{
+                "key": "zuordnen", "titel": "Kosten zuordnen", "icon": "mdi:folder-arrow-right-outline",
+                "text": ("Ausgaben, die typisch für ein Fahrzeug, das Haus oder eine andere Gruppe der Kostenaufstellung "
+                         "sind (Werkstatt, Leasing, Kfz-Versicherung, Handwerker …), aber noch keiner Gruppe gehören. "
+                         f"Gruppen: {gruppen_text}. Zahlungen eines Vertrags stehen zusammen – die Wahl gilt für alle. "
+                         "„Zählt nicht mit“ nimmt den Posten aus der Aufstellung."),
+                "leer": "Alles zugeordnet.", "eintraege": e["eintraege"], "verworfen": e["verworfen"]}]}
+        if name == "assistent_entscheiden":
+            if str(d.get("gruppe") or "zuordnen") != "zuordnen":
+                return {"ok": False, "fehler": "Unbekannte Gruppe."}
+            erg = logik.entscheiden(self.sp, self.posten, str(d.get("id") or ""), str(d.get("aktion") or ""),
+                                    d.get("werte") or {}, zeit)
+            if erg.get("ok"):
+                await self._nach_aenderung()
+            return {"ok": bool(erg.get("ok")), "text": erg.get("text") or "", "fehler": erg.get("fehler") or ""} \
+                if erg.get("ok") else {"ok": False, "fehler": erg.get("fehler") or "Nicht gespeichert."}
+        if name == "zuordnen":
+            keys = [str(k) for k in (d.get("keys") or ([d["key"]] if d.get("key") else []))][:500]
+            regel = str(d.get("regel") or "")
+            if regel in logik.REGEL_ARTEN and len(keys) == 1:
+                p = next((x for x in self.posten if x["key"] == keys[0]), None)
+                if p is None:
+                    return {"ok": False, "fehler": "Diesen Posten gibt es nicht."}
+                wert = p.get("vertrag") if regel == "vertrag" else p.get("name") if regel == "name" else \
+                    logik.txt(d.get("text"), 120)
+                gid = logik.gruppe_finden(d.get("gruppe"), self.sp["gruppen"])
+                kid = logik.kategorie_finden(d.get("kategorie"), logik._art(self.sp["gruppen"], gid)) \
+                    if d.get("kategorie") else None
+                erg = logik.regel_anlegen(self.sp, regel, wert or "", name=p.get("vertrag_name") or p.get("name") or "",
+                                          gruppe=gid or "", kategorie=kid or "", aus=bool(d.get("aus")), zeit=zeit)
+                if erg.get("ok"):
+                    for k in keys:
+                        self.sp["zuordnungen"].pop(k, None)
+                    erg["text"] = "Regel angelegt – gilt auch für künftige Posten."
+            else:
+                erg = logik.zuordnung_setzen(self.sp, keys, gruppe=d.get("gruppe"), kategorie=d.get("kategorie"),
+                                             aus=bool(d.get("aus")), zurueck=bool(d.get("zurueck")), zeit=zeit)
+            if erg.get("ok"):
+                await self._nach_aenderung()
+            return erg
+        if name == "eintrag":
+            erg = logik.eintrag_aendern(self.sp, d, jetzt.date())
+            if erg.get("ok"):
+                await self._nach_aenderung()
+            return erg
+        if name == "gruppe":
+            try:
+                erg = logik.gruppe_aendern(self.sp, d)
+            except (TypeError, ValueError) as err:
+                erg = {"ok": False, "fehler": str(err)}
+            if erg.get("ok"):
+                await self._nach_aenderung()
+                if d.get("stichwoerter") is not None or d.get("konto") is not None:
+                    self.hass.async_create_task(self.aktualisieren("gruppe"))
+            return erg
+        if name == "regel":
+            rid = str(d.get("id") or "")
+            vorher = len(self.sp["regeln"])
+            if d.get("loeschen"):
+                self.sp["regeln"] = [r for r in self.sp["regeln"] if r["id"] != rid]
+            if len(self.sp["regeln"]) == vorher:
+                return {"ok": False, "fehler": "Diese Regel gibt es nicht."}
+            await self._nach_aenderung()
+            return {"ok": True, "text": "Regel gelöscht."}
+        if name == "notiz":
+            key = str(d.get("key") or "")
+            if not logik._KEY.match(key):
+                return {"ok": False, "fehler": "Kein gültiger Posten."}
+            text = logik.txt(d.get("text"), 500)
+            if text:
+                self.sp["notizen"][key] = text
+            else:
+                self.sp["notizen"].pop(key, None)
+            await self._nach_aenderung()
+            return {"ok": True, "text": "Notiz gespeichert." if text else "Notiz entfernt."}
+        if name == "einstellungen":
+            if "ab" in d:
+                ab = logik.datum_iso(d.get("ab"))
+                if not ab or ab > jetzt.date().isoformat():
+                    return {"ok": False, "fehler": "„Ab“ bitte als Datum JJJJ-MM-TT (nicht in der Zukunft)."}
+                self.sp["einstellungen"]["ab"] = ab
+                self._speichern()
+                self.hass.async_create_task(self.aktualisieren("einstellungen"))
+            return {"ok": True, "einstellungen": self.sp["einstellungen"], "text": "Gespeichert."}
+        return {"ok": False, "fehler": f"Unbekannter Dienst {name}."}
+
+    # ------------------------------------------------------------ Wo steht die Karte?
+
+    async def ort(self) -> dict[str, Any]:
+        """Wo stehen die Karten (eigene, peBs Kontoauszüge, Fahrtenbuch)? Erste Fundstelle je Karte, 10 Minuten gemerkt."""
+        if self._orte and time.monotonic() - self._orte_zeit < ORTE_S:
+            return self._orte
+        typen = {KARTE_TYP: "eigen", "custom:pebs-kontoauszuege-karte": "konto", "custom:fahrtenbuch-karte": "fahrtenbuch"}
+        gefunden: dict[str, Any] = {}
+        try:
+            lovelace = self.hass.data.get("lovelace")
+            dashboards = getattr(lovelace, "dashboards", None)
+            if dashboards is None and isinstance(lovelace, dict):
+                dashboards = lovelace.get("dashboards")
+            panels = self.hass.data.get("frontend_panels") or {}
+            for url_path, dash in list((dashboards or {}).items()):
+                try:
+                    cfg = await dash.async_load(False)
+                except Exception:  # noqa: BLE001 – leeres oder fehlerhaftes Dashboard
+                    continue
+                if not isinstance(cfg, dict):
+                    continue
+                basis = url_path or "lovelace"
+                panel = panels.get(basis) if isinstance(panels, dict) else None
+                dash_titel = str(getattr(panel, "sidebar_title", None) or "").strip() or (
+                    "Übersicht" if basis == "lovelace" else basis)
+                for nr, ansicht in enumerate(cfg.get("views") or []):
+                    if not isinstance(ansicht, dict):
+                        continue
+                    for typ in set(_kartentypen(ansicht)):
+                        schluessel = typen.get(typ)
+                        if schluessel and schluessel not in gefunden:
+                            name = str(ansicht.get("title") or "").strip()
+                            gefunden[schluessel] = {"titel": " › ".join(x for x in (dash_titel, name) if x),
+                                                    "pfad": f"/{basis}/{ansicht.get('path') or nr}"}
+        except Exception:  # noqa: BLE001 – ohne Fundstelle bleibt der Sprung aus
+            _LOGGER.debug("%s: Karten in den Dashboards nicht gefunden", NAME, exc_info=True)
+        self._orte = gefunden
+        self._orte_zeit = time.monotonic()
+        return gefunden

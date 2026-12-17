@@ -1,0 +1,108 @@
+"""Daten aus den anderen peBs-Integrationen holen – nur lesend, über ihre Dienste (mit return_response).
+
+- peBs Kontoauszüge: ``pebs_kontoauszuege.buchungen`` je Kategorie (seit „ab“, nur was in die Auswertung zählt –
+  ohne Umbuchungen), dazu die Buchungen, die der Assistent Belegen zugeordnet hat, und Treffer für die Stichwörter
+  der Gruppen (z. B. Kennzeichen).
+- peBs Assistent (ab 1.45.0): ``pebs_assistent.kosten_belege`` – ausgewertete Dokumente mit Betrag bzw. Feld „kosten“.
+- Fahrtenbuch: ``fahrtenbuch.liste`` – Namen der Fahrzeuge, Tankungen, je Monat km und Ladekosten.
+Fehlt eine Integration, bleibt ihr Teil leer; die anderen laufen weiter.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+
+from . import logik
+from .const import (
+    ASSISTENT_DIENST,
+    ASSISTENT_DOMAIN,
+    FAHRTENBUCH_DIENST,
+    FAHRTENBUCH_DOMAIN,
+    KONTO_DIENST,
+    KONTO_DOMAIN,
+    KONTO_SEITE,
+    KONTO_SEITEN_MAX,
+    ZEITLIMIT_S,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class QuelleFehler(Exception):
+    """Eine Quelle hat nicht geantwortet."""
+
+
+async def _dienst(hass: HomeAssistant, domain: str, dienst: str, daten: dict[str, Any]) -> dict[str, Any] | None:
+    """Dienst einer anderen Integration mit Antwort aufrufen – None, wenn es ihn nicht gibt."""
+    if not hass.services.has_service(domain, dienst):
+        return None
+    try:
+        async with asyncio.timeout(ZEITLIMIT_S):
+            antwort = await hass.services.async_call(domain, dienst, daten, blocking=True, return_response=True)
+    except TimeoutError as err:
+        raise QuelleFehler(f"{domain}.{dienst} hat nicht rechtzeitig geantwortet.") from err
+    except Exception as err:  # noqa: BLE001 – jede Störung der Quelle nur melden
+        raise QuelleFehler(f"{domain}.{dienst}: {err}") from err
+    return antwort if isinstance(antwort, dict) else {}
+
+
+async def konto_holen(hass: HomeAssistant, gruppen: list[dict[str, Any]], ab: str, ids: list[str],
+                      stichwoerter: list[str], vorhanden: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Buchungen der Kategorien, die zu Gruppen passen können, dazu bestimmte Buchungen (ids) und Stichwort-Treffer.
+    Mit vorhanden (schon gelesene Buchungen) werden nur die fehlenden ids nachgeholt."""
+    if not hass.services.has_service(KONTO_DOMAIN, KONTO_DIENST):
+        return {"da": False, "buchungen": []}
+    buchungen: dict[str, dict[str, Any]] = {str(b["id"]): b for b in vorhanden or [] if b.get("id")}
+    kategorien: list[str] = []
+    if vorhanden is None:
+        namen_antwort = await _dienst(hass, KONTO_DOMAIN, "daten", {"teile": ["kategorien_namen"]}) or {}
+        namen = [str(n) for n in namen_antwort.get("kategorien_namen") or [] if n]
+        gewuenscht = set(logik.konto_kategorien_gewuenscht(gruppen))
+        kategorien = [n for n in namen if logik.kat_norm(n) in gewuenscht]
+
+    async def seiten(filter_: dict[str, Any], maximal: int = KONTO_SEITEN_MAX) -> None:
+        for seite in range(1, maximal + 1):
+            r = await _dienst(hass, KONTO_DOMAIN, KONTO_DIENST,
+                              {**filter_, "pro_seite": KONTO_SEITE, "seite": seite}) or {}
+            for b in r.get("buchungen") or []:
+                if isinstance(b, dict) and b.get("id"):
+                    buchungen[str(b["id"])] = b
+            if seite >= int(r.get("seiten") or 1):
+                break
+
+    for kategorie in kategorien:
+        await seiten({"kategorie": kategorie, "von": ab, "auswertung": True})
+    fehlend = [i for i in dict.fromkeys(ids) if i and i not in buchungen]
+    for i in range(0, len(fehlend), 200):
+        await seiten({"ids": fehlend[i:i + 200], "auswertung": False}, 1)
+    if vorhanden is None:
+        for wort in stichwoerter[:20]:
+            if len(logik.norm(wort.lstrip("*"))) >= 3:
+                await seiten({"suche": wort.lstrip("*"), "von": ab, "auswertung": True}, 2)
+    return {"da": True, "buchungen": list(buchungen.values()), "kategorien": kategorien}
+
+
+async def dokumente_holen(hass: HomeAssistant, ab: str) -> dict[str, Any]:
+    if not hass.services.has_service(ASSISTENT_DOMAIN, ASSISTENT_DIENST):
+        return {"da": hass.services.has_service(ASSISTENT_DOMAIN, "offene_dokumente"), "alt": True, "dokumente": []}
+    r = await _dienst(hass, ASSISTENT_DOMAIN, ASSISTENT_DIENST, {"ab": ab}) or {}
+    return {"da": True, "dokumente": [d for d in r.get("dokumente") or [] if isinstance(d, dict)]}
+
+
+async def fahrtenbuch_holen(hass: HomeAssistant) -> dict[str, Any]:
+    r = await _dienst(hass, FAHRTENBUCH_DOMAIN, FAHRTENBUCH_DIENST, {})
+    if r is None:
+        return {"da": False}
+    namen = r.get("namen") if isinstance(r.get("namen"), dict) else {}
+    monate = []
+    for u in r.get("uebersicht") or []:
+        if isinstance(u, dict) and u.get("monat"):
+            monate.append({"monat": str(u["monat"]), "e": u.get("mg") or {}, "v": u.get("astra") or {}})
+    tankungen = [{k: t.get(k) for k in ("id", "datum", "km_stand", "liter", "eur", "notiz", "beleg")}
+                 for t in r.get("tankungen") or [] if isinstance(t, dict) and t.get("id")]
+    return {"da": True, "namen": {"e": str(namen.get("e") or ""), "v": str(namen.get("v") or "")},
+            "seit": logik.datum_iso(r.get("seit")), "tankungen": tankungen, "monate": monate}
