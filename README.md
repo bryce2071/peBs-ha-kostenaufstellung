@@ -56,6 +56,9 @@ Betrag, ganzem Verwendungszweck, Konto, Umsatzart, Kategorie im Konto, Vertrag, 
 (peBs Bestellliste), Google-Kauf und Belegen, dazu `link` in die Karte von peBs Kontoauszüge (Suche nach Empfänger und
 Betrag). Bei mehreren Zahlungen hat jede Zeile eigene Knöpfe (`g:<Gruppe>`, `aus` – nur diese Zahlung, von Hand);
 die Knöpfe des Eintrags heißen dann „Alle → …“.
+Ab 1.2.1 sagt die Meldung nach einem Knopf an einer Zahlung, welche es war (Name, Datum, Betrag) und wie viele
+Zahlungen des Eintrags offen bleiben; unter „Verworfen“ stehen die zuletzt ausgeschlossenen oben, mit dem Tag des
+Ausschließens.
 
 ## Karte
 

@@ -1145,11 +1145,17 @@ def entscheidungen(posten: list[dict[str, Any]], sp: dict[str, Any], *, mit_verw
             break
     verworfen: list[dict[str, Any]] = []
     if mit_verworfen:
+        # zuletzt ausgeschlossene zuerst (ab 1.2.1) – so findet man gleich, was man eben weggeklickt hat
+        def zeit(p: dict[str, Any]) -> str:
+            return str((sp["zuordnungen"].get(p["key"]) or {}).get("zeit") or "")
+
         aus = sorted((p for p in posten if p.get("status") == "aus" and p.get("von") == "hand"),
-                     key=lambda p: p["datum"], reverse=True)[:30]
+                     key=lambda p: (zeit(p), p["datum"]), reverse=True)[:VERWORFEN_MAX]
         for p in aus:
+            wann = _datum_de(zeit(p))
             verworfen.append({"id": p["key"], "datum": p["datum"], "titel": p["titel"], "unter": p.get("unter") or "",
-                              "betrag": p.get("betrag"), "hinweis": "ausgeschlossen",
+                              "betrag": p.get("betrag"),
+                              "hinweis": f"ausgeschlossen am {wann}" if wann else "ausgeschlossen",
                               "aktionen": [{"key": "wiederherstellen", "name": "Wiederherstellen",
                                             "icon": "mdi:restore", "haupt": True}]})
         for r in reversed(sp["regeln"]):
@@ -1164,6 +1170,7 @@ def entscheidungen(posten: list[dict[str, Any]], sp: dict[str, Any], *, mit_verw
 
 
 DETAILS_MAX = 60  # Zahlungen je Eintrag in den Details
+VERWORFEN_MAX = 30  # so viele von Hand ausgeschlossene Posten zeigt „Verworfen“ (die zuletzt ausgeschlossenen)
 
 
 def _suchtext(p: dict[str, Any]) -> str:
@@ -1312,7 +1319,8 @@ def entscheiden(sp: dict[str, Any], posten: list[dict[str, Any]], eid: str, akti
         return {"ok": vorher != len(sp["regeln"]), "text": "Regel gelöscht.", "fehler": "Diese Regel gibt es nicht."}
     if aktion == "wiederherstellen":
         sp["zuordnungen"].pop(eid, None)
-        return {"ok": True, "text": "Wiederhergestellt."}
+        p = next((x for x in posten if x["key"] == eid), None)
+        return {"ok": True, "text": f"{_zahlung_text(p)} zählt wieder mit." if p else "Wiederhergestellt."}
     if eid.startswith(("v:", "n:")):
         liste = [p for p in posten if p.get("status") == "offen" and _buendel(p) == eid]
         if not liste and eid.startswith("v:"):
@@ -1333,7 +1341,11 @@ def entscheiden(sp: dict[str, Any], posten: list[dict[str, Any]], eid: str, akti
         if eid.startswith("n:") and werte.get("regel", True):
             regel_anlegen(sp, "name", p["name"], name=p["name"], aus=True, zeit=zeit)
             return {"ok": True, "text": f"„{p['name']}“ zählt nicht mit (auch künftig)."}
-        return zuordnung_setzen(sp, [x["key"] for x in liste], aus=True, zeit=zeit)
+        erg = zuordnung_setzen(sp, [x["key"] for x in liste], aus=True, zeit=zeit)
+        if erg.get("ok"):
+            erg["text"] = f"{_zahlung_text(p)} zählt nicht mit.{_rest_text(posten, p)}" if len(liste) == 1 else \
+                f"{len(liste)} Zahlungen an „{txt(p.get('name') or p.get('titel'), 40)}“ zählen nicht mit."
+        return erg
     g, k = _wahl(p, aktion, werte, sp)
     if not g:
         return {"ok": False, "fehler": "Bitte eine Gruppe wählen."}
@@ -1356,9 +1368,30 @@ def entscheiden(sp: dict[str, Any], posten: list[dict[str, Any]], eid: str, akti
             sp["zuordnungen"].pop(x["key"], None)
         return {"ok": True, "text": f"Alles von „{p['name']}“ → {ziel}.{zusatz}"}
     erg = zuordnung_setzen(sp, [x["key"] for x in liste], gruppe=g, kategorie=k, zeit=zeit)
-    if erg.get("ok") and zusatz:
-        erg["text"] = erg.get("text", "") + zusatz
+    if erg.get("ok"):
+        # eine einzelne Zahlung (auch aus den Details eines Eintrags): genau sagen, welche – und was offen bleibt
+        erg["text"] = f"{_zahlung_text(p)} → {ziel}.{_rest_text(posten, p)}{zusatz}" if len(liste) == 1 else \
+            f"{len(liste)} Zahlungen an „{txt(p.get('name') or p.get('titel'), 40)}“ → {ziel}.{zusatz}"
     return erg
+
+
+def _zahlung_text(p: dict[str, Any]) -> str:
+    """„Check-Muster“ vom 19.11.2026 (0,01 €) – damit die Meldung sagt, welche Zahlung gemeint ist."""
+    name = txt(p.get("titel") or p.get("name"), 40) or "Zahlung"
+    datum = _datum_de(p.get("datum") or "")
+    betrag = _euro(p.get("betrag"))
+    zusatz = " ".join(x for x in (f"vom {datum}" if datum else "", f"({betrag})" if betrag else "") if x)
+    return f"„{name}“ {zusatz}".strip()
+
+
+def _rest_text(posten: list[dict[str, Any]], p: dict[str, Any]) -> str:
+    """Stand die Zahlung in einem Eintrag mit mehreren: wie viele davon noch offen bleiben."""
+    b = _buendel(p)
+    n = sum(1 for x in posten if x.get("status") == "offen" and x["key"] != p["key"] and _buendel(x) == b)
+    if not n:
+        return ""
+    return " Die andere Zahlung bleibt unter „Zu entscheiden“." if n == 1 else \
+        f" Die anderen {n} Zahlungen bleiben unter „Zu entscheiden“."
 
 
 def _wahl(p: dict[str, Any], aktion: str, werte: dict[str, Any], sp: dict[str, Any]) -> tuple[str | None, str | None]:

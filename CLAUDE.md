@@ -28,6 +28,8 @@
 - Ab 1.2.0: Details je Eintrag (`_detail`, `_buchung_mehr` – Felder der Buchung, die nur angezeigt werden), Sprung in
   peBs Kontoauszüge über `Kern.ort()` (`_suchtext`: erstes Wort und Betrag). Das Feld `details` zeigt der peBs
   Assistent ab 1.46.0 – ändert sich dort der Aufbau, hier mitziehen.
+- Ab 1.2.1: Meldungen nennen die Zahlung (`_zahlung_text`) und was im Eintrag offen bleibt (`_rest_text`); „Verworfen“
+  nach dem Zeitpunkt des Ausschließens (`zuordnungen[key].zeit`, höchstens `VERWORFEN_MAX`).
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

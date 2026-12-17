@@ -205,3 +205,33 @@ def test_details_je_zahlung_mit_eigenen_knoepfen():
     p = _rechnen(sp, konto)
     assert (p["konto:p2"]["gruppe"], p["konto:p2"]["von"]) == ("g_stromer", "hand")
     assert p["konto:p1"]["status"] == "offen" and p["konto:p3"]["status"] == "offen"
+
+
+def test_meldung_nennt_die_zahlung_und_was_offen_bleibt():
+    """Ab 1.2.1: Ein Knopf an einer Zahlung sagt, welche es war und wie viele im Eintrag offen bleiben; unter
+    „Verworfen“ stehen die zuletzt ausgeschlossenen oben."""
+    konto = [_b(f"p{i}", f"2026-10-0{i}", -(3.0 + i), "Parkhaus Musterstadt", "Mobilitaet/Auto", "Kartenzahlung")
+             for i in range(1, 5)]
+    konto.append(_b("x1", "2026-11-05", -12.0, "Muster Galerie", "Mobilitaet/Auto", "Kartenzahlung"))
+    sp = _sp()
+    posten = list(_rechnen(sp, konto).values())
+    erg = logik.entscheiden(sp, posten, "konto:p4", "aus", {}, zeit="2026-12-17T18:25:00+01:00")
+    assert erg["ok"]
+    assert erg["text"] == "„Parkhaus Musterstadt“ vom 04.10.2026 (7,00 €) zählt nicht mit. Die anderen 3 Zahlungen " \
+                          "bleiben unter „Zu entscheiden“."
+    p = _rechnen(sp, konto)
+    assert [p[f"konto:p{i}"]["status"] for i in range(1, 5)] == ["offen", "offen", "offen", "aus"]
+    posten = list(p.values())
+    erg = logik.entscheiden(sp, posten, "konto:p3", "g:g_benziner", {}, zeit="2026-12-17T18:26:00+01:00")
+    assert erg["text"].startswith("„Parkhaus Musterstadt“ vom 03.10.2026 (6,00 €) → Benziner") and \
+        erg["text"].endswith("Die anderen 2 Zahlungen bleiben unter „Zu entscheiden“.")
+    # Verworfen: das zuletzt ausgeschlossene zuerst, mit dem Tag des Ausschließens – auch wenn die Zahlung älter ist
+    erg = logik.entscheiden(sp, list(_rechnen(sp, konto).values()), "konto:x1", "aus", {},
+                            zeit="2026-12-16T09:00:00+01:00")
+    assert erg["text"] == "„Muster Galerie“ vom 05.11.2026 (12,00 €) zählt nicht mit."
+    weg = logik.entscheidungen(list(_rechnen(sp, konto).values()), sp, mit_verworfen=True)["verworfen"]
+    assert [(w["id"], w["hinweis"]) for w in weg if not w.get("art")] == [
+        ("konto:p4", "ausgeschlossen am 17.12.2026"), ("konto:x1", "ausgeschlossen am 16.12.2026")]
+    # Wiederherstellen sagt ebenfalls, welche
+    assert logik.entscheiden(sp, list(_rechnen(sp, konto).values()), "konto:p4", "wiederherstellen", {})["text"] == \
+        "„Parkhaus Musterstadt“ vom 04.10.2026 (7,00 €) zählt wieder mit."
