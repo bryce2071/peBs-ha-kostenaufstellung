@@ -35,4 +35,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: node --check custom_components/pebs_kontoauszuege/frontend/pebs-kontoauszuege-karte.js
+      - run: node --check custom_components/pebs_kostenaufstellung/frontend/pebs-kostenaufstellung-karte.js
