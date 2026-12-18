@@ -79,6 +79,11 @@
   `kat.arten`, ohne Personen/Ausgeblendete); Standard-Zeilen beim Zahnrad und der Standard-Haken (`_standardMoeglich`)
   nur bei mehreren Kandidaten. Tests: `test_erkennen.test_parken_auch_in_eigener_gruppe_sonstiges`,
   `test_parken_ein_auto_und_gruppe_sonstiges`.
+- Ab 1.9.0 Datei unter „Zu entscheiden“: `logik._dok_felder` (`dokument` = Kennung im peBs Assistenten bei Beleg und
+  Kassenzettel bzw. `beleg_dok` aus den Belegen einer Buchung mit `quelle: pebs_assistent`; `paperless_id` bei Beleg,
+  Kassenzettel, Tankbeleg) – am Eintrag bei einer Zahlung, sonst je Zeile der Details (`_detail(…, mit_dok=True)`);
+  Einträge mit mehreren Zahlungen haben `paperless_id: None`. Angezeigt im Assistenten (ab 1.52.0), ohne Datei dort
+  „Beleg suchen“ (ab 1.53.0).
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

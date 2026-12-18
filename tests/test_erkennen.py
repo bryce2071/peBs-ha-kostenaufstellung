@@ -283,3 +283,24 @@ def test_meldung_nennt_die_zahlung_und_was_offen_bleibt():
     # Wiederherstellen sagt ebenfalls, welche
     assert logik.entscheiden(sp, list(_rechnen(sp, konto).values()), "konto:p4", "wiederherstellen", {})["text"] == \
         "„Parkhaus Musterstadt“ vom 04.10.2026 (7,00 €) zählt wieder mit."
+
+
+def test_datei_im_eintrag_und_je_zahlung():
+    """Ab 1.9.0: Der peBs Assistent zeigt unter „Zu entscheiden“ die Datei – am Eintrag (eine Zahlung) bzw. je Zahlung
+    in den Details (mehrere); bei Buchungen den Beleg, den der Assistent an sie gehängt hat."""
+    konto = [_b(f"p{i}", f"2026-10-0{i}", -(3.0 + i), "Parkhaus Musterstadt", "Mobilitaet/Auto", "Kartenzahlung")
+             for i in range(1, 3)]
+    konto[0]["belege"] = [{"quelle": "pebs_assistent", "id": "d123", "titel": "Quittung Parkhaus Musterstadt"}]
+    konto.append(_b("x1", "2026-10-05", -12.0, "Muster Galerie", "Mobilitaet/Auto", "Kartenzahlung"))
+    konto[-1]["belege"] = [{"quelle": "anders", "id": "z9", "titel": "Fremd"},
+                           {"quelle": "pebs_assistent", "id": "d456", "titel": "Rechnung Muster Galerie"}]
+    sp = _sp()
+    e = logik.entscheidungen(list(_rechnen(sp, konto).values()), sp)["eintraege"]
+    buendel = next(x for x in e if x["id"].startswith("n:"))
+    assert buendel["paperless_id"] is None and "dokument" not in buendel
+    zeilen = {z["id"]: z for z in buendel["details"]}
+    assert zeilen["konto:p1"]["dokument"] == "d123" and "dokument" not in zeilen["konto:p2"]
+    einzel = next(x for x in e if x["id"] == "konto:x1")
+    assert einzel["dokument"] == "d456" and "dokument" not in einzel["details"][0]
+    assert logik._dok_felder({"quelle": "tank", "paperless_id": "77"}) == {"paperless_id": "77"}
+    assert logik._dok_felder({"quelle": "dok", "dok": "d1", "paperless_id": 5}) == {"dokument": "d1", "paperless_id": 5}

@@ -317,7 +317,9 @@ class Kern:
                          f"Gruppen: {gruppen_text}. Zahlungen eines Vertrags oder Empfängers stehen zusammen: „Alle → …“ "
                          "gilt für alle, die Knöpfe an einer Zahlung in den Details nur für diese. „Zählt nicht mit“ nimmt "
                          "den Posten aus der Aufstellung. Wohin Parken & Co. gehen, wenn das Fahrzeug nicht erkennbar "
-                         "ist, legst du in der Kostenaufstellung beim Zahnrad fest."),
+                         "ist, legst du in der Kostenaufstellung beim Zahnrad fest. Gehört ein Beleg dazu, zeigt "
+                         "„Dokument anzeigen“ ihn; Zahlungen ohne Beleg haben „Beleg suchen“ – der peBs Assistent "
+                         "sucht dann in Paperless nach dem Betrag und Nummern aus dem Buchungstext (ab Assistent 1.53)."),
                 "leer": "Alles zugeordnet.", "eintraege": e["eintraege"], "verworfen": e["verworfen"]}]}
         if name == "assistent_entscheiden":
             if str(d.get("gruppe") or "zuordnen") != "zuordnen":

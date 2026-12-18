@@ -713,7 +713,8 @@ def _konto_text(b: dict[str, Any]) -> str:
 
 def _buchung_mehr(b: dict[str, Any]) -> dict[str, Any]:
     """Was in den Details einer Buchung steht: ganzer Verwendungszweck, Gegenpartei, Umsatzart, Notiz, gekaufte Artikel
-    (peBs Bestellliste), Google-Kauf und angehängte Belege – nur Texte, keine Kennungen."""
+    (peBs Bestellliste), Google-Kauf und angehängte Belege (Titel; ab 1.9.0 dazu `beleg_dok`, die Kennung des ersten
+    Belegs aus dem peBs Assistenten – damit er ihn unter „Zu entscheiden“ anzeigt)."""
     best = b.get("bestellung") if isinstance(b.get("bestellung"), dict) else {}
     goo = b.get("google") if isinstance(b.get("google"), dict) else {}
     artikel = [txt(a, 80) for a in best.get("artikel") or [] if txt(a)]
@@ -723,6 +724,8 @@ def _buchung_mehr(b: dict[str, Any]) -> dict[str, Any]:
         "bestellung": " · ".join(artikel[:4]) + (f" (+{len(artikel) - 4})" if len(artikel) > 4 else ""),
         "google": txt(goo.get("produkt") or goo.get("artikel"), 120),
         "belege": [txt(x.get("titel"), 80) for x in b.get("belege") or [] if isinstance(x, dict) and txt(x.get("titel"))][:3],
+        "beleg_dok": next((txt(x.get("id"), 40) for x in b.get("belege") or [] if isinstance(x, dict)
+                           and x.get("quelle") == "pebs_assistent" and x.get("id")), ""),
     }
 
 
@@ -1754,8 +1757,22 @@ def _suchtext(p: dict[str, Any]) -> str:
     return " ".join(x for x in (wort[:40], betrag) if x)
 
 
-def _detail(p: dict[str, Any], knoepfe: list[dict[str, Any]], konto_pfad: str) -> dict[str, Any]:
-    """Eine Zeile der Details: was man zum Zuordnen wissen muss."""
+def _dok_felder(p: dict[str, Any]) -> dict[str, Any]:
+    """Ab 1.9.0: Wo der peBs Assistent die Datei eines Postens zeigt – der Beleg (`dokument` = Kennung im Assistenten,
+    `paperless_id`) bzw. bei einer Buchung der Beleg, den der Assistent an sie gehängt hat."""
+    aus: dict[str, Any] = {}
+    dok = p.get("dok") if p["quelle"] in ("dok", "einkauf") else p.get("beleg_dok")
+    if dok:
+        aus["dokument"] = str(dok)
+    if p.get("paperless_id") not in (None, ""):  # Beleg, Kassenzettel, Tankbeleg aus dem Fahrtenbuch
+        aus["paperless_id"] = p["paperless_id"]
+    return aus
+
+
+def _detail(p: dict[str, Any], knoepfe: list[dict[str, Any]], konto_pfad: str, mit_dok: bool = False
+            ) -> dict[str, Any]:
+    """Eine Zeile der Details: was man zum Zuordnen wissen muss (mit_dok: Datei der Zahlung in der Zeile – bei
+    mehreren Zahlungen; bei einer steht sie am Eintrag)."""
     if p["quelle"] == "dok":
         angaben = [["Absender", p.get("name")], ["Art", (p.get("unter") or "").split(" · ")[-1]],
                    ["Fahrzeug laut Beleg", p.get("fahrzeug")], ["Kategorie im Konto", p.get("kat_konto")],
@@ -1780,6 +1797,8 @@ def _detail(p: dict[str, Any], knoepfe: list[dict[str, Any]], konto_pfad: str) -
                          "icon": "mdi:bank-outline"}
     if knoepfe:
         zeile["aktionen"] = knoepfe
+    if mit_dok:
+        zeile.update(_dok_felder(p))
     return zeile
 
 
@@ -1833,7 +1852,7 @@ def _entscheidung(eid: str, p: dict[str, Any], liste: list[dict[str, Any]], tite
             g = _gruppe(gruppen, gid)
             zeilen_knoepfe.append({"key": f"g:{gid}", "name": g["name"], "icon": g.get("icon") or "mdi:folder-outline"})
         zeilen_knoepfe.append({"key": "aus", "name": "Zählt nicht mit", "icon": "mdi:close-circle-outline"})
-    details = [_detail(x, zeilen_knoepfe, konto_pfad) for x in liste[:DETAILS_MAX]]
+    details = [_detail(x, zeilen_knoepfe, konto_pfad, mit_dok=mehrere) for x in liste[:DETAILS_MAX]]
     hinweis = v.get("grund") or ""
     if vg:
         hinweis = f"Vorschlag: {_vorschlag_text({'gruppe': vg, 'kategorie': vk}, gruppen)}" + (
@@ -1842,7 +1861,9 @@ def _entscheidung(eid: str, p: dict[str, Any], liste: list[dict[str, Any]], tite
         hinweis = " · ".join(x for x in (hinweis, f"Kennzeichen {kz}") if x)
     return {"id": eid, "datum": p["datum"], "titel": txt(titel, 120), "unter": txt(unter, 200),
             "betrag": r2(sum(x["betrag"] or 0 for x in liste)) if len(liste) > 1 else p.get("betrag"),
-            "hinweis": hinweis, "paperless_id": p.get("paperless_id"), "felder": felder, "aktionen": aktionen,
+            "hinweis": hinweis, "paperless_id": None if mehrere else p.get("paperless_id"),
+            **({} if mehrere else _dok_felder(p)),
+            "felder": felder, "aktionen": aktionen,
             "details": details, "details_titel": (f"{len(liste)} Zahlungen" if mehrere else "Details") + (
                 f" (die neuesten {DETAILS_MAX})" if len(liste) > DETAILS_MAX else "")}
 
