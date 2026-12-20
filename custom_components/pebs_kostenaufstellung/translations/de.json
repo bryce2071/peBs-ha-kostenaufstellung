@@ -271,6 +271,16 @@
           "description": "Rückfrage übergehen"
         }
       }
+    },
+    "verbund_suchen": {
+      "name": "Verbund: Kosten suchen",
+      "description": "Für die Zentrale im peBs Assistenten (peBs-Verbund): wo Buchungen, Belege und Verträge in der Kostenaufstellung zählen – liest nur.",
+      "fields": {
+        "bezuege": {
+          "name": "Bezüge",
+          "description": "Liste wie [\"buchung:…\", \"dokument:…\", \"paperless:…\", \"vertrag:…\"]."
+        }
+      }
     }
   }
 }

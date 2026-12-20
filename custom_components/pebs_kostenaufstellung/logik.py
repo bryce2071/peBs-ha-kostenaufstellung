@@ -1717,6 +1717,12 @@ def entscheidungen(posten: list[dict[str, Any]], sp: dict[str, Any], *, mit_verw
             unter = " · ".join(x for x in (p.get("unter"), p.get("kat_konto")) if x)
             e = _entscheidung(bid, p, liste, p["titel"], unter, optionen_g, namen, gruppen, sp,
                               regel=False if p.get("name") else None, konto_pfad=konto_pfad)
+        # ab 1.11.0: Bezüge für „Dazu in anderen Integrationen“ im peBs Assistenten (ab 1.73.0)
+        bez: list[str] = []
+        for x in liste:
+            bez += [b for b in verbund_bezuege(x) if b not in bez]
+        if bez:
+            e["bezuege"] = bez[:40]
         eintraege.append(e)
         if len(eintraege) >= ZU_ENTSCHEIDEN_MAX:
             break
@@ -2045,4 +2051,95 @@ def zuordnungen_fuer_dokumente(posten: list[dict[str, Any]], sp: dict[str, Any],
                          "icon": g["icon"] if g else "mdi:help-circle-outline",
                          "kategorie": p.get("kategorie") or "", "kategorie_name": kategorie_name(p.get("kategorie")),
                          "betrag": p.get("betrag")}
+    return aus
+
+
+# ---------------------------------------------------------------- peBs-Verbund (ab 1.11.0)
+# Zentrale im peBs Assistenten (ab 1.69.0, Beschreibung dort in docs/verbund.md). Die Kostenaufstellung hat keine
+# eigenen Einträge im Verbund – sie sagt nur, wo eine Buchung, ein Beleg oder ein Vertrag hier zählt.
+
+VERBUND_KARTE = "custom:pebs-kostenaufstellung-karte"
+VERBUND_MAX = 40
+VERBUND_STAENDE = ("zugeordnet", "offen", "aus", "fahrtenbuch", "einkauf", "doppelt")  # „ignoriert“ zeigt keiner
+_VB_STAND = {"offen": "noch ohne Gruppe", "aus": "zählt nicht mit", "fahrtenbuch": "zählt im Fahrtenbuch",
+             "einkauf": "Artikel laut Kassenzettel", "doppelt": "doppelt – zählt schon über den Beleg"}
+_VB_ARTEN = ("buchung", "dokument", "paperless", "vertrag")
+
+
+def verbund_bezuege(p: dict[str, Any]) -> list[str]:
+    """Bezüge eines Postens: Buchungen, Dokument im Assistenten (Beleg, angehängter Beleg, Kassenzettel),
+    Paperless-Kennung, Vertrag aus peBs Kontoauszüge."""
+    bez = [f"buchung:{b}" for b in (p.get("buchungen") or [])[:20] if b]
+    for d in (p.get("dok") if p.get("quelle") in ("dok", "einkauf") else "", p.get("beleg_dok"), p.get("bon_dok")):
+        if d and f"dokument:{d}" not in bez:
+            bez.append(f"dokument:{d}")
+    for n in (p.get("paperless_id"), p.get("bon_paperless")):
+        if str(n or "").strip().isdigit() and f"paperless:{int(n)}" not in bez:
+            bez.append(f"paperless:{int(n)}")
+    if p.get("vertrag"):
+        bez.append(f"vertrag:{p['vertrag']}")
+    return bez
+
+
+def _vb_wo(p: dict[str, Any], sp: dict[str, Any]) -> str:
+    g = _gruppe(sp["gruppen"], p.get("gruppe"))
+    if p.get("status") == "zugeordnet" and g:
+        return " · ".join(x for x in (g["name"], kategorie_name(p.get("kategorie"))) if x)
+    if p.get("status") == "einkauf":
+        namen = _namen_text(list((p.get("einkauf_abzug") or {}).get("personen") or []))
+        return f"Artikel laut Kassenzettel ({namen})" if namen else _VB_STAND["einkauf"]
+    return _VB_STAND.get(str(p.get("status")), str(p.get("status") or ""))
+
+
+def _vb_treffer(p: dict[str, Any], sp: dict[str, Any], bezug: str) -> dict[str, Any]:
+    betrag = p.get("betrag")
+    teile = [txt(p.get("titel"), 80), _datum_de(p["datum"]) if p.get("datum") else "",
+             _euro(betrag) if isinstance(betrag, (int, float)) else "", txt(p.get("grund"), 120)]
+    return {"art": "kosten", "id": p["key"], "titel": f"Kosten: {_vb_wo(p, sp)}",
+            "text": " · ".join(x for x in teile if x), "datum": p.get("datum") or None,
+            "betrag": -r2(betrag) if isinstance(betrag, (int, float)) else None, "bezug": bezug, "stark": True,
+            "link": {"karte": VERBUND_KARTE, "parameter": {"pebs_kosten": p["key"]}}}
+
+
+def verbund_suchen(posten: list[dict[str, Any]], sp: dict[str, Any], bezuege: Any) -> list[dict[str, Any]]:
+    """Dienst ``verbund_suchen``: Posten zu ``buchung:``, ``dokument:``, ``paperless:`` – je Posten und Bezug ein
+    Treffer – und je ``vertrag:`` eine Zeile je Gruppe und Kategorie (Anzahl der Zahlungen, Summe)."""
+    wunsch: dict[tuple[str, str], str] = {}
+    for t in bezuege if isinstance(bezuege, list) else []:
+        art, _, wert = str(t or "").partition(":")
+        art, wert = art.strip().lower(), wert.strip()
+        if art in _VB_ARTEN and wert:
+            wunsch[(art, wert.lower() if art == "dokument" else wert)] = str(t)
+    if not wunsch:
+        return []
+    sichtbar = [p for p in posten if p.get("status") in VERBUND_STAENDE]
+    aus: list[dict[str, Any]] = []
+    for p in sichtbar:
+        for b in verbund_bezuege(p):
+            art, _, wert = b.partition(":")
+            if art == "vertrag":
+                continue
+            bezug = wunsch.get((art, wert.lower() if art == "dokument" else wert))
+            if bezug and len(aus) < VERBUND_MAX:
+                aus.append(_vb_treffer(p, sp, bezug))
+    for (art, wert), bezug in wunsch.items():
+        if art != "vertrag":
+            continue
+        je: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+        for p in sichtbar:
+            if str(p.get("vertrag") or "") == wert:
+                je.setdefault((str(p.get("status")), p.get("gruppe") or "", p.get("kategorie") or ""), []).append(p)
+        for (st, gid, _kat), liste in je.items():
+            if len(aus) >= VERBUND_MAX:
+                break
+            liste.sort(key=lambda x: x.get("datum") or "")
+            summe = r2(sum(x.get("betrag") or 0 for x in liste))
+            text = (f"{len(liste)} Zahlungen seit {_datum_de(liste[0]['datum'])} ({_euro(summe)})" if len(liste) > 1
+                    else " · ".join(x for x in (txt(liste[0].get("titel"), 80), _datum_de(liste[0]["datum"]),
+                                                _euro(summe)) if x))
+            parameter = {"pebs_kosten_gruppe": gid} if st == "zugeordnet" and gid else {"pebs_kosten": liste[-1]["key"]}
+            aus.append({"art": "kosten", "id": f"vertrag:{wert}:{st}:{gid}:{_kat}",
+                        "titel": f"Kosten: {_vb_wo(liste[-1], sp)}", "text": text, "datum": liste[-1]["datum"],
+                        "betrag": -summe, "bezug": bezug, "stark": True,
+                        "link": {"karte": VERBUND_KARTE, "parameter": parameter}})
     return aus

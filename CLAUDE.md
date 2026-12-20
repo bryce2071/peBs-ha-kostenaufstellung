@@ -111,3 +111,18 @@
 - Von selbst rollt die Karte nur über `PebsPosition.zeigen(el)`: nur so weit, dass der Anfang zu sehen ist
   (`{ ganz: true }`: das ganze Element, wenn es passt) – kein `scrollIntoView` mit `block: "start"`/`"center"`, nie von
   selbst ganz nach oben. `{ oben: true }` nur für Sprünge aus einer anderen Karte (Link mit Parameter).
+
+## peBs-Verbund (ab 1.11.0)
+
+- Zentrale im peBs Assistenten (ab 1.69.0, Beschreibung dort in `docs/verbund.md`). Keine eigenen Einträge im Verbund
+  (kein `verbund_eintraege`) – die Kostenaufstellung sagt nur, wo etwas zählt. `logik.verbund_bezuege(p)`: `buchung:`
+  (je Buchung des Postens, höchstens 20), `dokument:` (Beleg bzw. Kassenzettel `dok`, `beleg_dok`, `bon_dok`),
+  `paperless:` (`paperless_id`, `bon_paperless`), `vertrag:` (Vertrag aus peBs Kontoauszüge). Dienst `verbund_suchen`
+  (nur Antwort, `logik.verbund_suchen`): je Posten und passendem Bezug ein Treffer „Kosten: Gruppe · Kategorie“ (bzw.
+  `_VB_STAND`: noch ohne Gruppe, zählt nicht mit, Fahrtenbuch, Kassenzettel, doppelt; „ignoriert“ nie – wie in der
+  Karte), je `vertrag:` eine Zeile je Stand, Gruppe und Kategorie (Anzahl, Summe, Sprung `pebs_kosten_gruppe`).
+  „Zu entscheiden“: Einträge tragen `bezuege` (alle Posten des Bündels, höchstens 40) – der peBs Assistent (ab 1.73.0)
+  zeigt darunter „Dazu in anderen Integrationen“. Karte: `daten` liefert je Posten `bezuege`; gemeinsamer Baustein
+  `PebsVerbund` (gleich in allen peBs-Karten, nach „Weitergeben“), Zeile `_verbundHtml(p)` unter den Details eines
+  aufgeklappten Postens (Schlüssel aus „Weitergeben“ `kosten:<key>`). Hilfe „Wichtig zu wissen“. Test:
+  `tests/test_verbund.py`.

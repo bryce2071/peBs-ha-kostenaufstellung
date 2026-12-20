@@ -278,7 +278,9 @@ class Kern:
             "kategorien": [{k: x[k] for k in ("id", "name", "icon", "arten")} | {"jaehrlich": bool(x.get("jaehrlich")),
                            "standard": x["id"] not in STANDARD_NICHT,
                            "aus_konto": bool(x["konto"] or x.get("konto_haupt") or x["woerter"])} for x in KATEGORIEN],
-            "posten": [{k: p.get(k) for k in felder if p.get(k) not in (None, "", [], {})} for p in sichtbar],
+            "posten": [{**{k: p.get(k) for k in felder if p.get(k) not in (None, "", [], {})},
+                        # ab 1.11.0: Bezüge für „Dazu in anderen Integrationen“ (peBs-Verbund)
+                        **({"bezuege": b} if (b := logik.verbund_bezuege(p)) else {})} for p in sichtbar],
             "statistik": self.statistik,
             "offen": self.offen_anzahl(),
             "fahrtenbuch": {k: (self.q.get("fahrtenbuch") or {}).get(k) for k in ("da", "namen", "seit")},
@@ -299,6 +301,9 @@ class Kern:
             return await self.aktualisieren("hand")
         if name == "gruppen":
             return {"ok": True, **logik.gruppen_fuer_claude(self.sp)}
+        if name == "verbund_suchen":  # peBs-Verbund (ab 1.11.0), nur lesen
+            return {"ok": True, "name": NAME, "karte": logik.VERBUND_KARTE,
+                    "treffer": logik.verbund_suchen(self.posten, self.sp, d.get("bezuege"))}
         if name == "zuordnungen":
             ids = [str(x) for x in d.get("dokumente") or []] if d.get("dokumente") is not None else None
             return {"ok": True, "dokumente": logik.zuordnungen_fuer_dokumente(self.posten, self.sp, ids)}

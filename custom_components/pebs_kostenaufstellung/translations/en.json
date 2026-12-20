@@ -271,6 +271,16 @@
           "description": "Skip the question"
         }
       }
+    },
+    "verbund_suchen": {
+      "name": "Network: find costs",
+      "description": "For the hub in peBs Assistent (peBs network): where bookings, receipts and contracts count in the cost overview – read only.",
+      "fields": {
+        "bezuege": {
+          "name": "References",
+          "description": "List like [\"buchung:…\", \"dokument:…\", \"paperless:…\", \"vertrag:…\"]."
+        }
+      }
     }
   }
 }

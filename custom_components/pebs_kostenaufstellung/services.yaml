@@ -209,3 +209,11 @@ assistent_entscheiden:
     trotzdem:
       selector:
         boolean:
+
+verbund_suchen:
+  fields:
+    bezuege:
+      required: true
+      example: '["buchung:abc", "vertrag:v123"]'
+      selector:
+        object:
