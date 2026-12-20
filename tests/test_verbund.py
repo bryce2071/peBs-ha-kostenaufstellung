@@ -20,7 +20,7 @@ def test_suchen_buchung_dokument_paperless() -> None:
     p = _rechnen(sp)
     treffer = logik.verbund_suchen(list(p.values()), sp, ["buchung:b6", "paperless:101", "buchung:b10", "x:1",
                                                           "buchung:unbekannt"])
-    # dok:d1 zweimal (über die Buchung und über Paperless) – die Zentrale nimmt je Eintrag nur passende Bezüge
+    # dok:d1 zweimal (über die Buchung und über Paperless) – die Zentrale zeigt ihn je Eintrag einmal
     assert [(t["id"], t["bezug"]) for t in treffer] == [("dok:d1", "buchung:b6"), ("dok:d1", "paperless:101"),
                                                         ("konto:b10", "buchung:b10")]
     d1 = treffer[0]
@@ -30,19 +30,17 @@ def test_suchen_buchung_dokument_paperless() -> None:
     assert logik.verbund_suchen(list(p.values()), sp, []) == [] and logik.verbund_suchen([], sp, None) == []
 
 
-def test_suchen_vertrag_je_gruppe_und_kategorie() -> None:
+def test_suchen_vertrag_je_zahlung() -> None:
     sp = _speicher()
-    stromer = _gid(sp, "Stromer")
     p = _rechnen(sp)
     erg = logik.entscheiden(sp, list(p.values()), "v:v_leasing", "zuordnen", {"gruppe": "Stromer",
                                                                               "kategorie": "leasing"})
     assert erg["ok"], erg
     p = _rechnen(sp)
     treffer = logik.verbund_suchen(list(p.values()), sp, ["vertrag:v_leasing"])
-    assert len(treffer) == 1
-    t = treffer[0]
-    assert t["titel"].startswith("Kosten: Stromer") and "2 Zahlungen seit 01.11.2026" in t["text"]
-    assert t["betrag"] == -598.0 and t["link"]["parameter"] == {"pebs_kosten_gruppe": stromer}
+    # jede Zahlung, die neueste zuerst – die Zentrale fasst gleiche Titel zu einer Zeile zusammen
+    assert [t["id"] for t in treffer] == ["konto:b2", "konto:b1"]
+    assert all(t["titel"].startswith("Kosten: Stromer") and t["bezug"] == "vertrag:v_leasing" for t in treffer)
 
 
 def test_zu_entscheiden_mit_bezuegen() -> None:

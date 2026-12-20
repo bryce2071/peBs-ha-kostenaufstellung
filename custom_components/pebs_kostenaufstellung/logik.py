@@ -2059,7 +2059,7 @@ def zuordnungen_fuer_dokumente(posten: list[dict[str, Any]], sp: dict[str, Any],
 # eigenen Einträge im Verbund – sie sagt nur, wo eine Buchung, ein Beleg oder ein Vertrag hier zählt.
 
 VERBUND_KARTE = "custom:pebs-kostenaufstellung-karte"
-VERBUND_MAX = 40
+VERBUND_MAX = 300  # je Aufruf (die Zentrale fragt für alle Einträge einer Karte auf einmal)
 VERBUND_STAENDE = ("zugeordnet", "offen", "aus", "fahrtenbuch", "einkauf", "doppelt")  # „ignoriert“ zeigt keiner
 _VB_STAND = {"offen": "noch ohne Gruppe", "aus": "zählt nicht mit", "fahrtenbuch": "zählt im Fahrtenbuch",
              "einkauf": "Artikel laut Kassenzettel", "doppelt": "doppelt – zählt schon über den Beleg"}
@@ -2102,8 +2102,10 @@ def _vb_treffer(p: dict[str, Any], sp: dict[str, Any], bezug: str) -> dict[str, 
 
 
 def verbund_suchen(posten: list[dict[str, Any]], sp: dict[str, Any], bezuege: Any) -> list[dict[str, Any]]:
-    """Dienst ``verbund_suchen``: Posten zu ``buchung:``, ``dokument:``, ``paperless:`` – je Posten und Bezug ein
-    Treffer – und je ``vertrag:`` eine Zeile je Gruppe und Kategorie (Anzahl der Zahlungen, Summe)."""
+    """Dienst ``verbund_suchen``: je Posten und passendem Bezug (``buchung:``, ``dokument:``, ``paperless:``,
+    ``vertrag:``) ein Treffer „Kosten: Gruppe · Kategorie“. Gleiche Treffer über mehrere Bezüge zeigt die Zentrale je
+    Eintrag einmal, viele mit gleichem Titel (z. B. jede Zahlung eines Vertrags) ab peBs Assistent 1.73.2 als eine
+    Zeile mit Anzahl, Zeitraum und Summe."""
     wunsch: dict[tuple[str, str], str] = {}
     for t in bezuege if isinstance(bezuege, list) else []:
         art, _, wert = str(t or "").partition(":")
@@ -2112,34 +2114,12 @@ def verbund_suchen(posten: list[dict[str, Any]], sp: dict[str, Any], bezuege: An
             wunsch[(art, wert.lower() if art == "dokument" else wert)] = str(t)
     if not wunsch:
         return []
-    sichtbar = [p for p in posten if p.get("status") in VERBUND_STAENDE]
     aus: list[dict[str, Any]] = []
-    for p in sichtbar:
+    for p in sorted((p for p in posten if p.get("status") in VERBUND_STAENDE),
+                    key=lambda x: str(x.get("datum") or ""), reverse=True):  # die neuesten zuerst
         for b in verbund_bezuege(p):
             art, _, wert = b.partition(":")
-            if art == "vertrag":
-                continue
             bezug = wunsch.get((art, wert.lower() if art == "dokument" else wert))
             if bezug and len(aus) < VERBUND_MAX:
                 aus.append(_vb_treffer(p, sp, bezug))
-    for (art, wert), bezug in wunsch.items():
-        if art != "vertrag":
-            continue
-        je: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
-        for p in sichtbar:
-            if str(p.get("vertrag") or "") == wert:
-                je.setdefault((str(p.get("status")), p.get("gruppe") or "", p.get("kategorie") or ""), []).append(p)
-        for (st, gid, _kat), liste in je.items():
-            if len(aus) >= VERBUND_MAX:
-                break
-            liste.sort(key=lambda x: x.get("datum") or "")
-            summe = r2(sum(x.get("betrag") or 0 for x in liste))
-            text = (f"{len(liste)} Zahlungen seit {_datum_de(liste[0]['datum'])} ({_euro(summe)})" if len(liste) > 1
-                    else " · ".join(x for x in (txt(liste[0].get("titel"), 80), _datum_de(liste[0]["datum"]),
-                                                _euro(summe)) if x))
-            parameter = {"pebs_kosten_gruppe": gid} if st == "zugeordnet" and gid else {"pebs_kosten": liste[-1]["key"]}
-            aus.append({"art": "kosten", "id": f"vertrag:{wert}:{st}:{gid}:{_kat}",
-                        "titel": f"Kosten: {_vb_wo(liste[-1], sp)}", "text": text, "datum": liste[-1]["datum"],
-                        "betrag": -summe, "bezug": bezug, "stark": True,
-                        "link": {"karte": VERBUND_KARTE, "parameter": parameter}})
     return aus

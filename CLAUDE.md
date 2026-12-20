@@ -120,7 +120,9 @@
   `paperless:` (`paperless_id`, `bon_paperless`), `vertrag:` (Vertrag aus peBs Kontoauszüge). Dienst `verbund_suchen`
   (nur Antwort, `logik.verbund_suchen`): je Posten und passendem Bezug ein Treffer „Kosten: Gruppe · Kategorie“ (bzw.
   `_VB_STAND`: noch ohne Gruppe, zählt nicht mit, Fahrtenbuch, Kassenzettel, doppelt; „ignoriert“ nie – wie in der
-  Karte), je `vertrag:` eine Zeile je Stand, Gruppe und Kategorie (Anzahl, Summe, Sprung `pebs_kosten_gruppe`).
+  Karte), die neuesten zuerst, auch für `vertrag:` je Zahlung (ab 1.11.1; die Zentrale zeigt gleiche Treffer je Eintrag
+  einmal und fasst gleiche Titel ab Assistent 1.73.2 zu einer Zeile mit Anzahl, Zeitraum und Summe zusammen – vorher
+  stand hier eine eigene Zeile je Vertrag, die neben den Zahlungen doppelt zählte).
   „Zu entscheiden“: Einträge tragen `bezuege` (alle Posten des Bündels, höchstens 40) – der peBs Assistent (ab 1.73.0)
   zeigt darunter „Dazu in anderen Integrationen“. Karte: `daten` liefert je Posten `bezuege`; gemeinsamer Baustein
   `PebsVerbund` (gleich in allen peBs-Karten, nach „Weitergeben“), Zeile `_verbundHtml(p)` unter den Details eines
