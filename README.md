@@ -5,6 +5,9 @@ und **Kategorie** (Benzin, Laden, Leasing, Versicherung, Kfz-Steuer, Werkstatt, 
 Arzt & Gesundheit, Zahnarzt, Apotheke, Mittagessen, Restaurant, Kleidung, Shopping …) – gesammelt aus den anderen
 peBs-Integrationen, mit Summen, Ø pro Monat und Jahr, Diagrammen je Monat und bei Fahrzeugen den Kosten je km.
 
+> **Start von Home Assistant (ab 1.11.3):** Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – so hält das
+> Einlesen den Start nicht auf. Ein paar Minuten danach ist alles aktuell.
+
 ## Woher die Posten kommen
 
 | Quelle | Was | Wie |

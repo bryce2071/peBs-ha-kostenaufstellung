@@ -13,7 +13,6 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
-from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -37,6 +36,7 @@ from .const import (
     START_VERZOEGERUNG_S,
     VERSION,
 )
+from .nach_start import async_call_later, async_track_time_interval
 
 _LOGGER = logging.getLogger(__name__)
 ORTE_S = 10 * 60
