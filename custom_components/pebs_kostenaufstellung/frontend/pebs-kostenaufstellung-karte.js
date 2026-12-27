@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.12.0";
+  const VERSION = "1.13.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -1245,6 +1245,16 @@
       .pebs-ak-laeuft::after, .pebs-ak-laeuft.pebs-ak-rund, .pebs-ak-ok .pebs-ak-ikon, .pebs-ak-fehler { animation:none; }
     }
   `;
+
+  // ------------------------------------------------------------------ Zeile „Zuletzt aktualisiert“ (gleich in allen peBs-Karten)
+  // Steht neben jedem Aktualisieren-Knopf: immer mit Datum und Uhrzeit, z. B. „Zuletzt aktualisiert: 27.12.2026, 17:13 Uhr“.
+  // zeit: ISO-Text, Millisekunden oder leer (dann „noch nie“). Reiner Text ohne HTML.
+  const pebsStand = (zeit) => {
+    const d = new Date(typeof zeit === "string" ? zeit.trim().replace(/^(\d{4}-\d{2}-\d{2}) (?=\d)/, "$1T") : zeit || NaN);
+    if (Number.isNaN(d.getTime())) return "Zuletzt aktualisiert: noch nie";
+    const z = (n) => String(n).padStart(2, "0");
+    return `Zuletzt aktualisiert: ${z(d.getDate())}.${z(d.getMonth() + 1)}.${d.getFullYear()}, ${z(d.getHours())}:${z(d.getMinutes())} Uhr`;
+  };
   // ------------------------------------------------------------------ Ende „Animierter Aktualisieren-Knopf“
 
   // ------------------------------------------------------------------ Suchfeld bleibt beim Tippen stehen
@@ -3423,7 +3433,7 @@
       const st = this._d.stand || {};
       PebsFeld.einsetzen(root, `<style>${STIL}</style><ha-card>
         <div class="kopf"><ha-icon icon="mdi:cash-multiple"></ha-icon><div class="t">${esc(this._c.titel)}
-          <div class="stand">${st.zeit ? `Stand ${esc(zeit(st.zeit))}` : "noch nicht gelesen"}${st.laeuft ? " · wird gelesen …" : ""}</div></div>
+          <div class="stand">${st.zeit ? pebsStand(st.zeit) : "noch nicht gelesen"}${st.laeuft ? " · wird gelesen …" : ""}</div></div>
           <button class="rund" data-aktion="aktualisieren" data-pebs-ak="${st.laeuft ? "laeuft" : ""}" title="Belege, Buchungen und Fahrtenbuch jetzt neu lesen" aria-label="Aktualisieren"><ha-icon icon="mdi:refresh"></ha-icon></button>
           <button class="rund ${this._einst ? "an" : ""}" data-aktion="einst" title="Einstellungen" aria-label="Einstellungen"><ha-icon icon="mdi:cog-outline"></ha-icon></button>
         </div>
@@ -4357,6 +4367,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Zuletzt aktualisiert (neu in 1.13):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
         "<b>Im peBs Assistenten korrigieren</b> (neu in 1.12): Dort steht unter jedem Dokument „Verarbeitet und weitergeleitet an“. „Zählt nicht zu den Kosten“ nimmt einen Beleg heraus, „Andere Gruppe“ ordnet ihn um; Belege ohne Gruppe lassen sich dort aufnehmen. Rückgängig geht an derselben Stelle.",
         "<b>Nach einem Neustart (neu in 1.11.3):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",
         "<b>Dazu in anderen Integrationen (peBs-Verbund, neu in 1.11):</b> Unter jedem aufgeklappten Posten steht zugeklappt, was die anderen peBs-Integrationen dazu wissen – die Buchung samt Verwendungszweck und Hinweisen in peBs Kontoauszüge, den Beleg im peBs Assistenten, den Kassenzettel in peBs Einkäufe, den Vertrag in peBs Versicherungen & Verträge, Claude-Fragen und Aufgaben dazu; „Öffnen“ springt hin. Auch unter „Kosten zuordnen“ im Assistenten steht die Zeile. Umgekehrt zeigen die anderen bei einer Buchung, einem Beleg oder Vertrag „Kosten: Gruppe · Kategorie“ (oder „noch ohne Gruppe“) mit Sprung hierher. Die Kostenaufstellung liest dafür nur.",
