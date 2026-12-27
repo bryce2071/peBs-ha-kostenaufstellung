@@ -138,3 +138,8 @@
   `async_track_time_interval` von dort statt aus `homeassistant.helpers.event` nehmen – `tests/test_nach_start.py`
   prüft das. Die Zeit läuft erst ab dem fertigen Start. Grund: Home Assistant wartet am Ende des Starts auf alle
   angemeldeten Aufgaben, höchstens 5 Minuten; das Einlesen hielt den Start so lange auf.
+
+## Weitere zeigen: Ansicht bleibt stehen (ab 1.11.5)
+
+- Jeder Knopf, der Zeilen nachlädt („Weitere zeigen“, „Alle … zeigen“), bekommt das Attribut `data-pebs-weiter` (bei
+  Umschaltern nur zugeklappt). `PebsPosition` hält dann fest, was über dem Knopf steht; die neuen Zeilen wachsen nach unten.

@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.11.4";
+  const VERSION = "1.11.5";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -406,6 +406,8 @@
   // Anfang zu sehen ist ({ ganz: true }: das ganze Element, wenn es passt); nur Sprünge aus einer anderen Karte dürfen
   // mit { oben: true } an den oberen Rand. Erkannt werden Elemente am Merkmal (data-…, id, name, for, href; sonst Tag und
   // Klassen) und ihrer Nummer darunter – so übersteht der Halt das Neuzeichnen (innerHTML).
+  // „Weitere zeigen“ (Attribut data-pebs-weiter am Knopf, bei Umschaltern nur im zugeklappten Zustand): gehalten wird,
+  // was über dem Knopf steht, nicht der Knopf oder das Nächste – neue Zeilen wachsen nach unten, die Ansicht bleibt stehen.
   // Einbinden: PebsPosition.anbinden(this.shadowRoot) direkt nach attachShadow; mehrfaches Anbinden schadet nicht.
   class PebsPosition {
     static anbinden(wurzel) {
@@ -616,6 +618,9 @@
       kette.sort((a, b) => b.sel.includes("[") - a.sel.includes("["));
       const oben = this.obenFinden();
       if (oben) kette.push(oben); // zur Not: was oben im Bild ist
+      const weiter = pfad.find((n) => n?.nodeType === 1 && n.hasAttribute?.("data-pebs-weiter"));
+      const fest = weiter ? this.darueber(weiter) : null;
+      if (fest) kette.splice(0, kette.length, fest);
       if (!kette.length) return;
       PebsPosition.alle.add(this);
       this.anschliessen();
@@ -623,6 +628,18 @@
       this.halt = { kette, seit: jetzt, ende: jetzt + PebsPosition.FENSTER, max: jetzt + PebsPosition.MAX,
         hoehe: host.getBoundingClientRect().height || 0 };
       this.wecker();
+    }
+
+    // Was über einem Knopf „Weitere zeigen“ steht (am Knopf hochsteigen, bis davor etwas mit Merkmal kommt)
+    darueber(knopf) {
+      for (let n = knopf; n && n.getRootNode?.() === this.wurzel; n = n.parentElement) {
+        const oben = n.getBoundingClientRect().top;
+        for (let v = n.previousElementSibling; v; v = v.previousElementSibling) {
+          const k = v.getBoundingClientRect().bottom <= oben + 1 ? this.eintrag(v) : null;
+          if (k) return { ...k, danach: null, davor: null };
+        }
+      }
+      return null;
     }
 
     eintrag(el) {
@@ -3655,7 +3672,7 @@
       return `<div class="kat ${auf ? "auf" : ""}" data-anker="chronik:${esc(g.id)}">
         <div class="katzeile" data-aktion="auf|chronik:${esc(g.id)}" role="button"><ha-icon icon="mdi:history"></ha-icon><span class="n">Was gemacht wurde <span class="klein">(${eintraege.length})</span></span><span class="b"></span><ha-icon class="pfeil" icon="mdi:chevron-down"></ha-icon></div>
         <div class="chronik">${anzeige.map((c) => `<div class="ce"><span class="d">${esc(datumK(c.datum))}</span><ha-icon icon="${c.icon}"></ha-icon><div><button class="link" data-aktion="zeige|${esc(c.key)}">${esc(c.text)}</button>${c.x ? `<div class="x">${esc(c.x)}</div>` : ""}</div></div>`).join("")}
-        ${!auf && eintraege.length > 3 ? `<button class="link klein" data-aktion="auf|chronik:${esc(g.id)}">alle ${eintraege.length} zeigen</button>` : ""}</div>
+        ${!auf && eintraege.length > 3 ? `<button class="link klein" data-aktion="auf|chronik:${esc(g.id)}" data-pebs-weiter>alle ${eintraege.length} zeigen</button>` : ""}</div>
         ${auf ? this._listeHtml(posten.filter((p) => p.betrag === null || p.betrag === undefined), `chronik:${g.id}`) : ""}
       </div>`;
     }
