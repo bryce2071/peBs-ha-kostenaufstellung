@@ -304,6 +304,11 @@ class Kern:
         if name == "verbund_suchen":  # peBs-Verbund (ab 1.11.0), nur lesen
             return {"ok": True, "name": NAME, "karte": logik.VERBUND_KARTE,
                     "treffer": logik.verbund_suchen(self.posten, self.sp, d.get("bezuege"))}
+        if name == "verbund_korrektur":  # ab 1.12.0: im peBs Assistenten zurücknehmen, andere Gruppe, aufnehmen
+            erg, geaendert = logik.korrektur(self.posten, self.sp, d, zeit)
+            if geaendert:
+                await self._nach_aenderung()
+            return {"name": NAME, **erg}
         if name == "zuordnungen":
             ids = [str(x) for x in d.get("dokumente") or []] if d.get("dokumente") is not None else None
             return {"ok": True, "dokumente": logik.zuordnungen_fuer_dokumente(self.posten, self.sp, ids)}

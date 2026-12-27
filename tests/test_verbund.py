@@ -50,3 +50,21 @@ def test_zu_entscheiden_mit_bezuegen() -> None:
     leasing = next(x for x in e["eintraege"] if x["id"] == "v:v_leasing")
     assert set(leasing["bezuege"]) == {"buchung:b1", "buchung:b2", "vertrag:v_leasing"}
     assert HEUTE.year == 2026
+
+
+def test_korrektur_weg_zurueck_und_andere_gruppe() -> None:
+    """Ab 1.12.0: im peBs Assistenten zurücknehmen, in eine andere Gruppe, wieder zählen."""
+    sp = _speicher()
+    dok = {"dokument": "d1", "paperless_id": 101}
+
+    def los(**mehr):
+        return logik.korrektur(list(_rechnen(sp).values()), sp, {**dok, **mehr}, "2026-12-27T10:00:00")
+
+    [p] = los()[0]["posten"]
+    assert p["treffer"] == "dok:d1" and not p["weg"] and p["aktuell"] and len(p["wahl"]) > 1
+    andere = next(w["wert"] for w in p["wahl"] if w["wert"] != p["aktuell"])
+    assert los(aktion="aendern", id="dok:d1", wert=andere)[1] and los()[0]["posten"][0]["aktuell"] == andere
+    assert los(aktion="weg", id="dok:d1")[1] and los()[0]["posten"][0]["weg"]
+    assert los(aktion="zurueck", id="dok:d1")[1] and los()[0]["posten"][0]["aktuell"] == andere
+    assert not los(aktion="aendern", id="dok:d1", wert="gibtsnicht")[0]["ok"]
+    assert not los(aktion="weg", id="dok:d2")[0]["ok"]

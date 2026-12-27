@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.11.5";
+  const VERSION = "1.12.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -4357,6 +4357,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Im peBs Assistenten korrigieren</b> (neu in 1.12): Dort steht unter jedem Dokument „Verarbeitet und weitergeleitet an“. „Zählt nicht zu den Kosten“ nimmt einen Beleg heraus, „Andere Gruppe“ ordnet ihn um; Belege ohne Gruppe lassen sich dort aufnehmen. Rückgängig geht an derselben Stelle.",
         "<b>Nach einem Neustart (neu in 1.11.3):</b> Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – ein paar Minuten danach ist alles aktuell. So hält das Einlesen den Start nicht auf.",
         "<b>Dazu in anderen Integrationen (peBs-Verbund, neu in 1.11):</b> Unter jedem aufgeklappten Posten steht zugeklappt, was die anderen peBs-Integrationen dazu wissen – die Buchung samt Verwendungszweck und Hinweisen in peBs Kontoauszüge, den Beleg im peBs Assistenten, den Kassenzettel in peBs Einkäufe, den Vertrag in peBs Versicherungen & Verträge, Claude-Fragen und Aufgaben dazu; „Öffnen“ springt hin. Auch unter „Kosten zuordnen“ im Assistenten steht die Zeile. Umgekehrt zeigen die anderen bei einer Buchung, einem Beleg oder Vertrag „Kosten: Gruppe · Kategorie“ (oder „noch ohne Gruppe“) mit Sprung hierher. Die Kostenaufstellung liest dafür nur.",
         "<b>Claude antworten (neu in 1.10):</b> Hast du Claude über „Claude fragen“ zu einem Eintrag gefragt, steht unter der letzten Antwort <b>Antworten</b>. Das Feld öffnet sich genau dort; deine Antwort geht als weitere Frage zum selben Eintrag, und Claude sieht dazu seine Antwort davor.",

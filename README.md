@@ -180,6 +180,7 @@ ansicht: gruppen           # optional: gruppen oder kategorien
 | Dienst | Zweck |
 |---|---|
 | `daten` | alles für die Karte (nur Antwort; ab 1.3.0 mit `haushalt`, `konten` und je Person `konten_aktiv`; ab 1.4.0 mit `kategorien_im_konto` – alle Kategorien aus peBs Kontoauszüge für die Vorschläge; ab 1.7.0 je Posten `bon`, `artikel`, `einkauf_abzug`, `ek_namen`, `ek_von`, `bon_teil`, `bon_haendler` und in `stand.quellen` der Teil `einkaeufe`) |
+| `verbund_korrektur` | ab 1.12.0: Dokument aus dem peBs Assistenten heraus zurücknehmen, ändern oder wieder zählen |
 | `aktualisieren` | Quellen jetzt neu lesen |
 | `zuordnen` | `key`/`keys` (bis 500), `gruppe`, `kategorie` – oder `aus`, `zurueck`; mit `regel` (vertrag, name, text) für alle passenden – ab 1.5.0 auch für mehrere `keys`, wenn sie denselben Vertrag bzw. Empfänger haben; `kennzeichen` (merken), `standard` (Standard der Kategorie) |
 | `eintrag` | eigener Eintrag: `datum`, `gruppe`, `kategorie`, `was`, `betrag` (leer = Chronik), `km`, `notiz`, `jahr`; `id` + `loeschen` |

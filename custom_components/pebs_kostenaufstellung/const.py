@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_kostenaufstellung"
 NAME = "peBs Kostenaufstellung"
-VERSION = "1.11.5"
+VERSION = "1.12.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kostenaufstellung"
 
 SPEICHER_VERSION = 1
@@ -267,5 +267,6 @@ DIENSTE = (
     "assistent_offen",
     "assistent_entscheiden",
     "verbund_suchen",
+    "verbund_korrektur",
 )
 NUR_ANTWORT = ("daten", "gruppen", "zuordnungen", "assistent_offen", "verbund_suchen")

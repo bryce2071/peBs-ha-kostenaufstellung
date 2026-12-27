@@ -456,7 +456,7 @@ def speicher_sauber(roh: Any, heute: date) -> dict[str, Any]:
     sp["gruppen"] = sp["gruppen"][:MAX_GRUPPEN]
     for key, z in (roh.get("zuordnungen") or {}).items():
         if _KEY.match(str(key)) and isinstance(z, dict):
-            sp["zuordnungen"][key] = {k: z[k] for k in ("gruppe", "kategorie", "aus", "zeit", "von") if k in z}
+            sp["zuordnungen"][key] = {k: z[k] for k in ("gruppe", "kategorie", "aus", "zeit", "von", "vorher") if k in z}
     for r in roh.get("regeln") or []:
         if isinstance(r, dict) and r.get("art") in REGEL_ARTEN and txt(r.get("wert"), 120):
             sp["regeln"].append({"id": str(r.get("id") or neue_id("r")), "art": r["art"], "wert": txt(r["wert"], 120),
@@ -2123,3 +2123,46 @@ def verbund_suchen(posten: list[dict[str, Any]], sp: dict[str, Any], bezuege: An
             if bezug and len(aus) < VERBUND_MAX:
                 aus.append(_vb_treffer(p, sp, bezug))
     return aus
+
+
+def korrektur(posten: list[dict[str, Any]], sp: dict[str, Any], d: dict[str, Any], zeit: str) -> tuple[dict[str, Any], bool]:
+    """Ab 1.12.0, Dienst ``verbund_korrektur`` (Vertrag in docs/verbund.md des peBs Assistenten): stand, weg (zählt nicht
+    mit), zurueck, aendern (andere Gruppe), annehmen (in eine Gruppe aufnehmen) → (Antwort, geändert)."""
+    dok = str(d.get("dokument") or "")
+    pid = str(d.get("paperless_id") or "")
+    eigene = {p["key"]: p for p in posten if p["quelle"] in ("dok", "einkauf") and (
+        (dok and p.get("dok") == dok) or (pid and str(p.get("paperless_id") or "") == pid))}
+    gruppen = [{"wert": g["id"], "name": g["name"]} for g in sp["gruppen"] if not g.get("aus")]
+    aktion = str(d.get("aktion") or "stand")
+    if aktion == "stand":
+        zeilen = []
+        for key, p in eigene.items():
+            if p["status"] not in ("zugeordnet", "offen", "aus", "fahrtenbuch"):
+                continue
+            weg = p["status"] == "aus"
+            zeilen.append({"id": key, "treffer": key, "titel": "Kosten", "weg": weg,
+                           "text": "zählt nicht mit" if weg else "", "weg_text": "Zählt nicht zu den Kosten",
+                           "wahl_titel": "Andere Gruppe", "wahl": gruppen, "aktuell": p.get("gruppe") or ""})
+        frei = any(p["status"] == "ignoriert" for p in eigene.values())
+        return {"ok": True, "posten": zeilen, "annehmen": "direkt" if frei and gruppen else "",
+                "annehmen_wahl": gruppen if frei else []}, False
+    key = str(d.get("id") or "")
+    if aktion == "annehmen":
+        key = next((k for k, p in eigene.items() if p["status"] == "ignoriert"), "")
+    if key not in eigene:
+        return {"ok": False, "fehler": "In dem Dokument steht kein Betrag, den die Kostenaufstellung zuordnen könnte."
+                if aktion == "annehmen" else "Diesen Posten gibt es nicht mehr."}, False
+    alt = sp["zuordnungen"].get(key) or {}
+    if aktion == "weg":
+        r = zuordnung_setzen(sp, [key], aus=True, zeit=zeit)
+        if r.get("ok") and alt.get("gruppe"):  # „Rückgängig“ stellt die Gruppe von Hand wieder her
+            sp["zuordnungen"][key]["vorher"] = {k: alt[k] for k in ("gruppe", "kategorie") if alt.get(k)}
+    elif aktion == "zurueck":
+        vorher = alt.get("vorher") if isinstance(alt.get("vorher"), dict) else {}
+        r = zuordnung_setzen(sp, [key], gruppe=vorher.get("gruppe"), kategorie=vorher.get("kategorie"),
+                             zurueck=not vorher.get("gruppe"), zeit=zeit)
+    elif aktion in ("aendern", "annehmen"):
+        r = zuordnung_setzen(sp, [key], gruppe=str(d.get("wert") or ""), zeit=zeit)
+    else:
+        r = {"ok": False, "fehler": f"Unbekannte Aktion „{aktion}“."}
+    return r, bool(r.get("ok"))
