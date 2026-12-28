@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.14.1";
+  const VERSION = "1.14.2";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -4482,6 +4482,7 @@
         "<b>Kassenzettel</b> (neu in 1.7): Artikel, die laut peBs Einkäufe für eine bestimmte Person sind, zählen in deren Gruppe – je Kassenzettel und Kategorie ein Posten mit allen Artikeln (Drogerie & Friseur, Kleidung & Schuhe, Lebensmittel & Getränke …). Was für die Familie ist, bleibt draußen. Steht derselbe Kassenzettel hier schon als Beleg oder Buchung, zählt der nur noch ohne diese Artikel („ohne … Artikel für …“ in den Details); gehen alle Artikel an Personen, verschwindet er ganz. Ordnet der Assistent den Beleg selbst einer Person zu, zählen bei ihr nur die Artikel, die laut Kassenzettel für sie sind – der Rest ist für alle (von dir zugeordnet bleibt er bei ihr). Für wen ein Artikel ist, änderst du in peBs Einkäufe („Kassenzettel ansehen“) – hier geht „Zuordnung ändern“ oder „Zählt nicht mit“ wie bei jedem Posten.",
         "<b>Parken in einer eigenen Gruppe</b> (neu in 1.8): Eine Gruppe der Art „Sonstiges“ kann alles Parken sammeln. Was du ihr zuordnest, hat dort die Kategorie „Parken & Maut“ statt „Sonstiges“, und bei Parkzahlungen steht sie neben den Autos zur Wahl. Soll alles Parken ohne erkennbares Auto von selbst dorthin, wähle sie beim Zahnrad unter „Wenn die Gruppe nicht erkennbar ist“ bei „Parken & Maut“ – oder setze beim Zuordnen den Haken „Alles in „Parken & Maut“ … künftig zu …“. Ein Kennzeichen in der Zahlung, eine Regel oder Claude gehen weiter vor. Gibt es nur ein Auto, geht Parken nicht mehr von selbst dorthin, sondern wird gefragt, bis ein Standard gesetzt ist.",
         "<b>Datei beim Zuordnen (neu in 1.9):</b> Unter „Zu entscheiden“ im peBs Assistenten („Kosten zuordnen“) zeigt „Dokument anzeigen“ den Beleg einer Zahlung gleich im Eintrag – bei mehreren Zahlungen je Zahlung in den Details. Das ist der Beleg selbst, der Kassenzettel, der Tankbeleg aus dem Fahrtenbuch oder die Rechnung, die der Assistent an die Buchung gehängt hat. Hat eine Zahlung keinen, sucht „Beleg suchen“ (ab Assistent 1.53) in Paperless nach dem Betrag und Nummern aus dem Buchungstext.",
+        "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
         "<b>Ansicht bleibt stehen (neu in 1.6):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
       ]);
     }
