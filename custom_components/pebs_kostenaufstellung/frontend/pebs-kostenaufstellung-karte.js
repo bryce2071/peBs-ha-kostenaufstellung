@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.18.0";
+  const VERSION = "1.19.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -363,6 +363,8 @@
     .kpis.ergebnis { grid-template-columns:repeat(auto-fit, minmax(min(150px, 46%), 1fr)); max-width:640px; }
     .kpi.erg .w { font-size:1.35rem; }
     .kpi.erg .s { white-space:normal; }
+    .nenner { margin:2px 0 10px; max-width:640px; }
+    .nenner .satz { margin-top:6px; }
     .kpi.erg .gleich { margin-top:4px; color:var(--primary-text-color); }
     .satz { font-size:.9rem; margin:0 0 8px; }
     .vergleich-rahmen { overflow-x:auto; margin-top:6px; }
@@ -3691,6 +3693,7 @@
           "<b>Gesamtkosten je Fahrzeug</b> (neu in 1.15): alles, was ein Auto kostet – seine eigenen Posten, Tanken bzw. Laden und sein Anteil an den gemeinsamen Autokosten (bei zwei Autos je die Hälfte). Mit den beiden Knöpfen nimmst du Tanken & Laden oder den Anteil heraus; das gilt für die Tabelle und die Fahrzeuge darunter, auf allen Geräten. „Ausgaben“ ganz oben und „Je Monat“ zeigen immer alles, jeden Posten einmal.",
 "<b>Kosten je 100 km</b> (neu in 1.16): die Gesamtkosten geteilt durch die km, die das Auto im selben Zeitraum gefahren ist – so stehen beide auf demselben Nenner. „€ je 100 km“ schaltet die ganze Tabelle um, dann siehst du auch, was davon auf Leasing, Strom oder Versicherung fällt. Die km kommen vom Tacho-Sensor (in „Gruppe bearbeiten“), aus den Tankungen im Fahrtenbuch und aus deinen Einträgen mit km-Stand. Fehlen Stände für einen Teil des Zeitraums, wird mit dem bekannten Schnitt hochgerechnet; dann steht „ca.“ dabei.",
           "<b>Bei gleicher Kilometerzahl</b> (neu in 1.18): Feste Kosten wie Versicherung und Steuer verteilen sich bei einem viel gefahrenen Auto auf mehr km – deshalb steht beim anderen dazu, was es bei derselben Kilometerzahl kosten würde. Tanken bzw. Laden wächst dabei mit den km, alles andere bleibt gleich. Mehr Verschleiß (Inspektionen, Reifen, Reparaturen) und der Wertverlust sind nicht eingerechnet.",
+          "<b>Auf gleichem Nenner</b> (neu in 1.19): die kleine Tabelle darunter stellt beide bei derselben Kilometerzahl gegenüber – alles zusammen, ohne die Raten fürs Auto selbst (Leasing, Finanzierung, Kauf) und nur Laden bzw. Tanken. „Ohne Raten“ ist der fairste Vergleich zwischen einem geleasten und einem bezahlten Auto: Beim bezahlten fehlt der Kaufpreis ja auch. Der Satz darunter nennt, welche Kostenarten das eine Auto teurer machen.",
           "<b>Gruppen / Kategorien</b>: Liste nach Gruppe (Fahrzeug, Haus …) oder quer über alle Gruppen nach Kategorie (z. B. alle Versicherungen).",
         ])}
         ${PebsWeitergeben.knoepfe(this, { id: `kosten:ueberblick:${per.jahr}`, titel: `Kostenaufstellung ${per.text}`, text, quelle: HERKUNFT, tags: ["Finanzen"] }, { kompakt: true })}
@@ -3786,6 +3789,38 @@
       return { gesamt, eur_100: (gesamt / km) * 100, je100 };
     }
 
+    // Auf gleichem Nenner (ab 1.19.0): beide bei derselben Kilometerzahl – alles, ohne die Raten fürs Auto selbst, nur
+    // Fahren – und woran der Unterschied liegt. a = meistgefahrenes Fahrzeug, x = das andere (mit x.w aus _gleicheKm)
+    _nennerHtml(a, x) {
+      const km = a.v.km;
+      const raten = ["leasing", "anschaffung"];
+      const kat = (y, k) => y.s?.kategorien_v?.[k] || 0;
+      const summe = (y, liste) => liste.reduce((p, k) => p + kat(y, k), 0);
+      const je = (b) => (b / km) * 100;
+      const alles = [a.v.eur_100, x.w.eur_100];
+      const ohne = [alles[0] - je(summe(a, raten)), alles[1] - je(summe(x, raten))];
+      const fahren = [je(a.v.energie), x.w.je100];
+      const zeile = (name, [p, q], fett = "") => `<tr class="${fett}"><td>${name}</td><td class="z">${eur(p)}</td><td class="z">${eur(q)}</td></tr>`;
+      const mitRaten = summe(a, raten) || summe(x, raten);
+      // Wer beim Fahren günstiger ist, und welche Kostenarten ihn insgesamt teurer machen
+      const [g, t, gi, ti] = fahren[0] <= fahren[1] ? [a, x, 0, 1] : [x, a, 1, 0];
+      const gruende = (this._d.kategorien || []).filter((k) => !k.energie)
+        .map((k) => ({ k, d: je(kat(g, k.id) - kat(t, k.id)) })).filter((y) => y.d >= 0.5).sort((p, q) => q.d - p.d).slice(0, 3);
+      const teurer = alles[gi] > alles[ti] + 0.005;
+      const liste = gruende.map((y) => `${esc(y.k.name)} (+${eur(y.d)})`);
+      const aufz = liste.length > 1 ? `${liste.slice(0, -1).join(", ")} und ${liste[liste.length - 1]}` : liste[0] || "";
+      const nG = `<b>${esc(g.g.name)}</b>`;
+      let text = `Beim Fahren selbst ist ${nG} günstiger: ${eur(fahren[gi])} statt ${eur(fahren[ti])} je 100 km.`;
+      if (teurer && aufz) text += ` Insgesamt teurer wird er durch ${aufz}.`;
+      if (mitRaten) {
+        const d = ohne[0] - ohne[1];
+        text += Math.abs(d) < 0.005 ? " Ohne die Raten kosten beide gleich viel." : ` Ohne die Raten fürs Auto selbst wäre <b>${esc((d < 0 ? a : x).g.name)}</b> um <b>${eur(Math.abs(d))}</b> je 100 km günstiger.`;
+      }
+      return `<div class="nenner"><table class="vergleich"><tr><th>je 100 km bei ${zahlF(km)} km</th><th class="z">${esc(a.g.name)}</th><th class="z">${esc(x.g.name)}</th></tr>
+        ${zeile("Alles zusammen", alles)}${mitRaten ? zeile("ohne Leasing, Finanzierung und Kauf", ohne, "summe") : ""}${zeile("nur Laden bzw. Tanken", fahren)}</table>
+        <div class="satz">${text}</div></div>`;
+    }
+
     // Endergebnis in einem Satz: was 100 km kosten und welches Auto günstiger ist
     _ergebnisHtml(autos) {
       const mit = autos.filter((x) => x.v.eur_100).sort((a, b) => a.v.eur_100 - b.v.eur_100);
@@ -3801,7 +3836,7 @@
       }
       return `<div class="kpis ergebnis">${autos.filter((x) => x.v.eur_100).map(kachel).join("")}</div>${satz ? `<div class="satz">${satz}</div>` : ""}${gleich.map((x) => {
         const d = viel.v.eur_100 - x.w.eur_100;
-        return `<div class="satz">Bei gleicher Kilometerzahl (${zahlF(viel.v.km)} km) würde <b>${esc(x.g.name)}</b> insgesamt ca. ${eur(x.w.gesamt, 0)} kosten, also <b>ca. ${eur(x.w.eur_100)}</b> je 100 km – ${Math.abs(d) < 0.005 ? "gleich viel wie" : `${eur(Math.abs(d))} ${d > 0 ? "günstiger" : "teurer"} als`} ${esc(viel.g.name)}.${x.v.vk.energie ? ` <span class="klein">Gerechnet mit ${eur(x.w.je100)} ${x.g.fahrtenbuch === "e" ? "Laden" : "Tanken"} je 100 km, alles andere unverändert (mehr Verschleiß nicht eingerechnet).</span>` : ""}</div>`;
+        return `<div class="satz">Bei gleicher Kilometerzahl (${zahlF(viel.v.km)} km) würde <b>${esc(x.g.name)}</b> insgesamt ca. ${eur(x.w.gesamt, 0)} kosten, also <b>ca. ${eur(x.w.eur_100)}</b> je 100 km – ${Math.abs(d) < 0.005 ? "gleich viel wie" : `${eur(Math.abs(d))} ${d > 0 ? "günstiger" : "teurer"} als`} ${esc(viel.g.name)}.${x.v.vk.energie ? ` <span class="klein">Gerechnet mit ${eur(x.w.je100)} ${x.g.fahrtenbuch === "e" ? "Laden" : "Tanken"} je 100 km, alles andere unverändert (mehr Verschleiß nicht eingerechnet).</span>` : ""}</div>${viel.v.vk.energie ? this._nennerHtml(viel, x) : ""}`;
       }).join("")}`;
     }
 

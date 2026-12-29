@@ -187,6 +187,8 @@ ansicht: gruppen           # optional: gruppen oder kategorien
 - Wertverlust ist keine Ausgabe und nicht enthalten.
 - Bei gleicher Kilometerzahl (ab 1.18.0): Beim weniger gefahrenen Fahrzeug steht dazu, was es bei den km des anderen kosten
   würde (Tanken bzw. Laden wächst mit, alles andere bleibt).
+- Auf gleichem Nenner (ab 1.19.0): beide bei derselben Kilometerzahl – alles zusammen, ohne Leasing/Finanzierung/Kauf und
+  nur Laden bzw. Tanken, dazu ein Satz, welche Kostenarten den Unterschied machen.
 - Beiträge (Versicherung, Kfz-Steuer, Automobilclub) zählen hier ab 1.17.0 für die Monate, für die sie gelten, nicht am Tag
   der Zahlung. Der Zeitraum kommt aus dem Buchungstext, dem Abstand der Zahlungen oder dem Beleg.
 - Kosten je 100 km (ab 1.16.0): Gesamtkosten geteilt durch die km desselben Zeitraums, für alle Fahrzeuge gleich gerechnet;
