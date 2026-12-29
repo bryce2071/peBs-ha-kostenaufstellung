@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.19.0";
+  const VERSION = "1.20.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -363,6 +363,8 @@
     .kpis.ergebnis { grid-template-columns:repeat(auto-fit, minmax(min(150px, 46%), 1fr)); max-width:640px; }
     .kpi.erg .w { font-size:1.35rem; }
     .kpi.erg .s { white-space:normal; }
+    .prognose { margin-top:14px; }
+    .prognose .satz { margin-top:6px; }
     .nenner { margin:2px 0 10px; max-width:640px; }
     .nenner .satz { margin-top:6px; }
     .kpi.erg .gleich { margin-top:4px; color:var(--primary-text-color); }
@@ -3694,6 +3696,7 @@
 "<b>Kosten je 100 km</b> (neu in 1.16): die Gesamtkosten geteilt durch die km, die das Auto im selben Zeitraum gefahren ist – so stehen beide auf demselben Nenner. „€ je 100 km“ schaltet die ganze Tabelle um, dann siehst du auch, was davon auf Leasing, Strom oder Versicherung fällt. Die km kommen vom Tacho-Sensor (in „Gruppe bearbeiten“), aus den Tankungen im Fahrtenbuch und aus deinen Einträgen mit km-Stand. Fehlen Stände für einen Teil des Zeitraums, wird mit dem bekannten Schnitt hochgerechnet; dann steht „ca.“ dabei.",
           "<b>Bei gleicher Kilometerzahl</b> (neu in 1.18): Feste Kosten wie Versicherung und Steuer verteilen sich bei einem viel gefahrenen Auto auf mehr km – deshalb steht beim anderen dazu, was es bei derselben Kilometerzahl kosten würde. Tanken bzw. Laden wächst dabei mit den km, alles andere bleibt gleich. Mehr Verschleiß (Inspektionen, Reifen, Reparaturen) und der Wertverlust sind nicht eingerechnet.",
           "<b>Auf gleichem Nenner</b> (neu in 1.19): die kleine Tabelle darunter stellt beide bei derselben Kilometerzahl gegenüber – alles zusammen, ohne die Raten fürs Auto selbst (Leasing, Finanzierung, Kauf) und nur Laden bzw. Tanken. „Ohne Raten“ ist der fairste Vergleich zwischen einem geleasten und einem bezahlten Auto: Beim bezahlten fehlt der Kaufpreis ja auch. Der Satz darunter nennt, welche Kostenarten das eine Auto teurer machen.",
+          "<b>Prognose: Gesamtsumme</b> (neu in 1.20): was jedes Auto über die ganze Zeit kostet – beim Leasing bis zum Vertragsende, beim gekauften bis heute. Alle Raten bzw. der Kaufpreis zählen hier mit, beim gekauften Auto geht sein heutiger Wert ab. Dazu kommen die laufenden Kosten: feste (Versicherung, Steuer, Werkstatt, Anteil) je Monat wie im gewählten Zeitraum, Tanken bzw. Laden je gefahrenem km. Ein ganzes Jahr oder „Alle“ rechnet genauer als ein angefangenes Jahr. Die Angaben stehen in „Gruppe bearbeiten“ (Felder „Prognose …“ und „Heutiger Wert“); jeder geänderte Wert bleibt mit Datum stehen, so siehst du, wie der Wert sinkt. Die Jahressummen oben ändern sich dadurch nicht.",
           "<b>Gruppen / Kategorien</b>: Liste nach Gruppe (Fahrzeug, Haus …) oder quer über alle Gruppen nach Kategorie (z. B. alle Versicherungen).",
         ])}
         ${PebsWeitergeben.knoepfe(this, { id: `kosten:ueberblick:${per.jahr}`, titel: `Kostenaufstellung ${per.text}`, text, quelle: HERKUNFT, tags: ["Finanzen"] }, { kompakt: true })}
@@ -3875,7 +3878,49 @@
         ${mitKm.length ? zeile("Gefahrene km", autos.map((x) => (x.v.km ? `${x.v.ca ? "ca. " : ""}${zahlF(x.v.km)}` : "–"))) : ""}
         ${mitKm.length && !je100 ? zeile("Kosten je 100 km", autos.map((x) => (x.v.eur_100 ? `${x.v.ca ? "ca. " : ""}${eur(x.v.eur_100)}` : "–")), "summe") : ""}
         </table></div>${ca.length ? `<div class="klein">km bei ${esc(ca.map((x) => `${x.g.name}`).join(" und "))} geschätzt: ${ca.map((x) => `${esc(x.g.name)} hat km-Stände erst vom ${datum(this._d.statistik.gruppen[x.g.id].km_von)} bis ${datum(this._d.statistik.gruppen[x.g.id].km_bis)}, der Rest ist mit diesem Schnitt hochgerechnet`).join("; ")}. Ein älterer km-Stand (Werkstattrechnung, TÜV-Bericht) macht es genau:</div>
-        <div class="knoepfe">${ca.map((x) => `<button class="k" data-aktion="kmEintrag|${esc(x.g.id)}"><ha-icon icon="mdi:counter"></ha-icon>km-Stand ${esc(x.g.name)} eintragen</button>`).join("")}</div>` : ""}`;
+        <div class="knoepfe">${ca.map((x) => `<button class="k" data-aktion="kmEintrag|${esc(x.g.id)}"><ha-icon icon="mdi:counter"></ha-icon>km-Stand ${esc(x.g.name)} eintragen</button>`).join("")}</div>` : ""}${this._prognoseHtml(autos)}`;
+    }
+
+    // Prognose der Gesamtsumme (ab 1.20.0): das Auto selbst (alle Raten bzw. Kaufpreis, abzüglich heutigem Wert) und die
+    // laufenden Kosten, hochgerechnet auf die ganze Dauer (feste Kosten je Monat, Tanken/Laden je km)
+    _prognoseHtml(autos) {
+      const liste = autos.map((x) => {
+        const p = this._d?.prognose?.[x.g.id];
+        if (!p) return null;
+        const { v, s, g } = x;
+        const raten = ["leasing", "anschaffung"].reduce((q, k) => q + (s?.kategorien_v?.[k] || 0), 0);
+        const energie = v.vk.energie ? v.energie : 0;
+        const fest = (v.gesamt - energie - raten) / v.n;
+        const gemessen = this._d?.fahrtenbuch?.eur_100?.[g.fahrtenbuch];
+        const je100 = v.ca && gemessen ? gemessen : v.km ? (v.energie / v.km) * 100 : null;
+        const rest = p.restwert || 0;
+        const y = { g, p, rest, selbst: p.eur - rest, fest: p.monate ? fest * p.monate : null, energie: !v.vk.energie ? 0 : je100 !== null && p.km ? (je100 * p.km) / 100 : null };
+        y.gesamt = y.fest === null || y.energie === null ? null : y.selbst + y.fest + y.energie;
+        y.je100 = y.gesamt !== null && p.km ? (y.gesamt / p.km) * 100 : null;
+        return y;
+      }).filter(Boolean);
+      if (!liste.length) return "";
+      const ca = (b) => (b === null || b === undefined ? "–" : eur(b, 0));
+      const zeile = (name, f, klasse = "") => `<tr class="${klasse}"><td>${name}</td>${liste.map((y) => `<td class="z">${f(y)}</td>`).join("")}</tr>`;
+      const fertig = liste.filter((y) => y.je100 !== null).sort((a, b) => a.je100 - b.je100);
+      const [a, b] = [fertig[0], fertig[fertig.length - 1]];
+      const satz = fertig.length > 1 ? `Über die ganze Zeit gerechnet ist <b>${esc(a.g.name)}</b> je 100 km um <b>ca. ${eur(b.je100 - a.je100)}</b> günstiger als ${esc(b.g.name)}.` : "";
+      const wert = liste.filter((y) => y.p.restwerte?.length).map((y) => {
+        const alt = y.p.restwerte.slice(0, -1).reverse().slice(0, 9);
+        return `<div class="satz">Heutiger Wert ${esc(y.g.name)}: <b>ca. ${eur(y.p.restwert, 0)}</b> <span class="klein">geschätzt am ${datum(y.p.restwert_am)}${alt.length ? `, vorher ${alt.map(([t, w]) => `${eur(w, 0)} (${datum(t)})`).join(", ")}` : ""}</span></div>`;
+      }).join("");
+      return `<div class="prognose"><h3><ha-icon icon="mdi:crystal-ball"></ha-icon>Prognose: Gesamtsumme</h3>
+        <div class="vergleich-rahmen"><table class="vergleich"><tr><th>über die ganze Zeit</th>${liste.map(({ g }) => `<th class="z"><span class="leg"><span><i style="background:${this._gruppeFarbe(g.id)}"></i>${esc(g.name)}</span></span></th>`).join("")}</tr>
+        ${zeile("Zeitraum", (y) => `<span class="klein">${y.p.von ? `${datumK(y.p.von)} bis ${y.p.bis_heute ? "heute" : datumK(y.p.bis)}` : "–"}</span>`, "text")}
+        ${zeile("Kilometer", (y) => (y.p.km ? `ca. ${zahlF(y.p.km)}` : "–"))}
+        ${zeile("Leasing bzw. Kauf, alle Raten", (y) => eur(y.p.eur, 0))}
+        ${liste.some((y) => y.rest) ? zeile("abzüglich heutiger Wert", (y) => (y.rest ? eur(-y.rest, 0) : "–")) : ""}
+        ${zeile("Feste laufende Kosten", (y) => ca(y.fest))}
+        ${autos[0].v.vk.energie ? zeile("Laden bzw. Tanken", (y) => ca(y.energie)) : ""}
+        ${zeile("Gesamtsumme (Prognose)", (y) => (y.gesamt === null ? "–" : `ca. ${eur(y.gesamt, 0)}`), "summe")}
+        ${zeile("je 100 km", (y) => (y.je100 === null ? "–" : `ca. ${eur(y.je100)}`), "summe")}
+        </table></div>${satz ? `<div class="satz">${satz}</div>` : ""}${wert}
+        <div class="klein">Laufende Kosten hochgerechnet mit den Werten aus „${esc(this._periode().text)}“.</div></div>`;
     }
 
     // Anteil an den gemeinsamen Autokosten als eigene Zeile im Fahrzeug, aufklappbar mit Herkunft
@@ -4466,7 +4511,12 @@
           <label><span>Symbol (mdi:…)</span><input type="text" data-f="icon" value="${esc(w.icon || "")}" placeholder="mdi:car"></label>
           ${w.art === "fahrzeug" && fb.da ? `<label><span>Fahrzeug im Fahrtenbuch</span><select data-f="fahrtenbuch"><option value="">keins</option><option value="v" ${w.fahrtenbuch === "v" ? "selected" : ""}>${esc(fbNamen.v || "Verbrenner")} (Tankungen)</option><option value="e" ${w.fahrtenbuch === "e" ? "selected" : ""}>${esc(fbNamen.e || "E-Auto")} (Laden)</option></select></label>` : ""}
           ${w.art === "fahrzeug" && !w.aufteilen ? `<label><span>Bezahlung</span><select data-f="finanzierung"><option value="">keine Angabe</option>${Object.entries(this._d?.finanzierung || {}).map(([k, t]) => `<option value="${k}" ${w.finanzierung === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>` : ""}
-          ${w.art === "fahrzeug" && !w.aufteilen ? `<label><span>km-Stand-Sensor (für Kosten je 100 km)</span><input type="text" data-f="km_sensor" value="${esc(w.km_sensor || "")}" placeholder="sensor.…"></label>` : ""}
+          ${w.art === "fahrzeug" && !w.aufteilen ? `<label><span>km-Stand-Sensor (für Kosten je 100 km)</span><input type="text" data-f="km_sensor" value="${esc(w.km_sensor || "")}" placeholder="sensor.…"></label>
+          <label><span>Prognose: Gesamtsumme aller Raten bzw. Kaufpreis (€ oder Sensor)</span><input type="text" data-f="gesamt_eur" value="${esc(w.gesamt_eur ?? "")}" placeholder="z. B. 20.000"></label>
+          <label><span>Prognose: km insgesamt (leer = Tachostand heute; Zahl oder Sensor)</span><input type="text" data-f="gesamt_km" value="${esc(w.gesamt_km ?? "")}" placeholder="z. B. 100.000"></label>
+          <label><span>Prognose: ab (Datum oder Sensor)</span><input type="text" data-f="gesamt_von" value="${esc(w.gesamt_von ?? "")}" placeholder="TT.MM.JJJJ"></label>
+          <label><span>Prognose: bis (leer = heute)</span><input type="text" data-f="gesamt_bis" value="${esc(w.gesamt_bis ?? "")}" placeholder="TT.MM.JJJJ"></label>
+          ${w.finanzierung === "leasing" ? "" : `<label><span>Heutiger Wert, geschätzt (€)</span><input type="text" inputmode="decimal" data-f="restwert" value="${esc(w.restwert ?? "")}"></label>`}` : ""}
           <label class="breit"><span>Stichwörter (Komma) – z. B. Kennzeichen, Vertragsnummer; Posten mit diesem Text gehören hierher</span><input type="text" data-f="stichwoerter" value="${esc(w.stichwoerter || "")}"></label>
           ${this._kontoFeldHtml(w)}
           <label class="breit"><span>Notiz (Claude sieht sie bei der Zuordnung)</span><input type="text" data-f="notiz" maxlength="300" value="${esc(w.notiz || "")}"></label>
@@ -4837,6 +4887,14 @@
     }
 
     // km-Stand nachtragen: Eintrag ohne Betrag in der Chronik des Fahrzeugs
+    // Angaben für die Prognose im Formular der Gruppe: Zahlen und Tage in deutscher Schreibweise (ab 1.20.0)
+    _prognoseFelder(g) {
+      const z = (x) => (typeof x === "number" ? zahlF(x, Number.isInteger(x) ? 0 : 2) : x || "");
+      const t = (x) => (/^\d{4}-\d\d-\d\d$/.test(x || "") ? datum(x) : x || "");
+      const rest = g.restwerte?.length ? g.restwerte[g.restwerte.length - 1][1] : "";
+      return { gesamt_eur: z(g.gesamt_eur), gesamt_km: z(g.gesamt_km), gesamt_von: t(g.gesamt_von), gesamt_bis: t(g.gesamt_bis), restwert: z(rest) };
+    }
+
     _a_kmEintrag(gid) {
       this._form = { art: "eintrag", key: "", inGruppe: gid, werte: { datum: heute(), gruppe: gid, kategorie: "sonstiges", was: "km-Stand abgelesen", betrag: "", km: "", notiz: "", jahr: false, chronik: true } };
       this._offen.add(`g:${gid}`);
@@ -4979,7 +5037,7 @@
       const pk = this._personKategorien(true).map((k) => k.id);
       this._form = { art: "gruppe", key: gid || "", ort: ort || (gid ? "gruppe" : "einst"), werte: g ? { name: g.name, art: g.art, icon: g.icon, fahrtenbuch: g.fahrtenbuch || "",
         stichwoerter: (g.stichwoerter || []).join(", "), konto: [...(g.konto || [])], konto_suche: "", notiz: g.notiz || "", aus: !!g.aus,
-        km_sensor: g.km_sensor || "", finanzierung: g.finanzierung || "", aufteilen: !!g.aufteilen,
+        km_sensor: g.km_sensor || "", ...this._prognoseFelder(g), finanzierung: g.finanzierung || "", aufteilen: !!g.aufteilen,
         person: g.person || g.name, konten_auto: g.konten_auto !== false, konten: [...(g.konten_auto === false ? g.konten || [] : g.konten_aktiv || [])],
         konto_kategorien: Array.isArray(g.konto_kategorien) ? [...g.konto_kategorien] : pk }
         : { name: "", art: "fahrzeug", icon: "", fahrtenbuch: "", stichwoerter: "", konto: [], konto_suche: "", notiz: "", person: "", konten_auto: true, konten: [], konto_kategorien: pk } };
@@ -5153,7 +5211,7 @@
       }
       const daten = { name: (w.name || "").trim(), art: w.art || "sonstiges", icon: (w.icon || "").trim(), fahrtenbuch: w.art === "fahrzeug" ? w.fahrtenbuch || "" : "",
         stichwoerter: w.stichwoerter || "", konto: Array.isArray(w.konto) ? [...w.konto] : String(w.konto || ""), notiz: w.notiz || "", aus: !!w.aus,
-        finanzierung: w.art === "fahrzeug" ? w.finanzierung || "" : "", ...(w.art === "fahrzeug" ? { km_sensor: (w.km_sensor || "").trim() } : {}), aufteilen: ["fahrzeug", "sonstiges"].includes(w.art) && !!w.aufteilen };
+        finanzierung: w.art === "fahrzeug" ? w.finanzierung || "" : "", ...(w.art === "fahrzeug" ? { km_sensor: (w.km_sensor || "").trim(), ...Object.fromEntries(["gesamt_eur", "gesamt_km", "gesamt_von", "gesamt_bis", ...(w.finanzierung === "leasing" ? [] : ["restwert"])].filter((k) => w[k] !== undefined).map((k) => [k, String(w[k]).trim()])) } : {}), aufteilen: ["fahrzeug", "sonstiges"].includes(w.art) && !!w.aufteilen };
       if (w.art === "person") {
         // Person (ab 1.3.0): Name im Haushalt, Konten (automatisch oder gewählt), Kategorien aus den Konten (alle = null)
         const alle = this._personKategorien(true).map((k) => k.id);

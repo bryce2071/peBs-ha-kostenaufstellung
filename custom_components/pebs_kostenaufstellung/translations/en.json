@@ -188,6 +188,30 @@
         "km_sensor": {
           "name": "Odometer sensor",
           "description": "For vehicles: sensor with the odometer reading (for the cost per 100 km)"
+        },
+        "gesamt_eur": {
+          "name": "Forecast: total amount",
+          "description": "For type fahrzeug: all instalments or the purchase price in euros – number or sensor"
+        },
+        "gesamt_km": {
+          "name": "Forecast: total km",
+          "description": "km over the whole period – number or sensor, empty = last known odometer"
+        },
+        "gesamt_von": {
+          "name": "Forecast: from",
+          "description": "Start (purchase or contract) – date or sensor"
+        },
+        "gesamt_bis": {
+          "name": "Forecast: until",
+          "description": "End (end of contract) – date or sensor, empty = today"
+        },
+        "restwert": {
+          "name": "Current value",
+          "description": "Estimated value of the vehicle in euros; earlier values stay with their date, empty deletes all"
+        },
+        "restwert_am": {
+          "name": "Value estimated on",
+          "description": "Date of the estimate, today if missing"
         }
       }
     },

@@ -141,6 +141,29 @@ gruppe:
       example: "sensor.mein_auto_km_stand"
       selector:
         text:
+    gesamt_eur:
+      example: "20000"
+      selector:
+        text:
+    gesamt_km:
+      example: "100000"
+      selector:
+        text:
+    gesamt_von:
+      example: "2024-01-01"
+      selector:
+        text:
+    gesamt_bis:
+      example: "2028-01-01"
+      selector:
+        text:
+    restwert:
+      example: "8000"
+      selector:
+        text:
+    restwert_am:
+      selector:
+        date:
     finanzierung:
       selector:
         select:

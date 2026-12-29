@@ -294,6 +294,9 @@ class Kern:
                         # ab 1.11.0: Bezüge für „Dazu in anderen Integrationen“ (peBs-Verbund)
                         **({"bezuege": b} if (b := logik.verbund_bezuege(p)) else {})} for p in sichtbar],
             "statistik": self.statistik,
+            "prognose": logik.prognose(self.sp["gruppen"], self.statistik or {}, {  # ab 1.20.0
+                s: z.state for s in logik.prognose_sensoren(self.sp["gruppen"])
+                if (z := self.hass.states.get(s)) is not None}, heute),
             "offen": self.offen_anzahl(),
             "fahrtenbuch": {k: (self.q.get("fahrtenbuch") or {}).get(k) for k in ("da", "namen", "seit", "eur_100")},
             "regeln": self.sp["regeln"],
@@ -386,6 +389,8 @@ class Kern:
             return erg
         if name == "gruppe":
             try:
+                if "restwert" in d:  # ab 1.20.0: Verlauf des geschätzten Werts, ohne Angabe gilt heute
+                    d = {**d, "restwert_am": d.get("restwert_am") or jetzt.date().isoformat()}
                 erg = logik.gruppe_aendern(self.sp, d)
             except (TypeError, ValueError) as err:
                 erg = {"ok": False, "fehler": str(err)}

@@ -410,6 +410,21 @@ def gruppe_neu(roh: dict[str, Any], vorhanden: set[str]) -> dict[str, Any]:
         g["finanzierung"] = roh["finanzierung"]
     if art == "fahrzeug" and re.fullmatch(r"sensor\.[a-z0-9_]+", str(roh.get("km_sensor") or "").strip()):
         g["km_sensor"] = str(roh["km_sensor"]).strip()  # ab 1.16.0: km-Stand (Tacho) für die Kosten je 100 km
+    if art == "fahrzeug":  # ab 1.20.0: Prognose der Gesamtsumme – Zahl bzw. Datum oder ein Sensor, der sie liefert
+        for feld in ("gesamt_eur", "gesamt_km", "gesamt_von", "gesamt_bis"):
+            wert = str(roh.get(feld) if roh.get(feld) is not None else "").strip()
+            if feld in ("gesamt_eur", "gesamt_km") and re.fullmatch(r"\d{1,3}(\.\d{3})+", wert):
+                wert = wert.replace(".", "")  # „25.000“ = 25000
+            if _SENSOR.fullmatch(wert):
+                g[feld] = wert
+            elif feld in ("gesamt_von", "gesamt_bis"):
+                if datum_iso(wert):
+                    g[feld] = datum_iso(wert)
+            elif (zahl(wert) or 0) > 0:
+                g[feld] = zahl(wert)
+        werte = _restwerte(roh)
+        if werte:
+            g["restwerte"] = werte
     if art in ("fahrzeug", "sonstiges") and not g["fahrtenbuch"] and wahr(roh.get("aufteilen")):
         g["aufteilen"] = True  # ab 1.15.0: gemeinsame Autokosten, zählen zu gleichen Teilen bei den Fahrzeugen mit
     if art == ART_PERSON:
@@ -422,6 +437,62 @@ def gruppe_neu(roh: dict[str, Any], vorhanden: set[str]) -> dict[str, Any]:
                  konto_kategorien=[k for k in dict.fromkeys(str(x) for x in kats) if k in PERSON_KATEGORIEN]
                  if isinstance(kats, (list, tuple)) else None)
     return g
+
+
+_SENSOR = re.compile(r"sensor\.[a-z0-9_]+")
+MAX_RESTWERTE = 30
+
+
+def _restwerte(roh: dict[str, Any]) -> list[list[Any]]:
+    """Geschätzter Wert des Fahrzeugs mit Verlauf (ab 1.20.0): [[Datum, €], …], der neueste zuletzt. `restwert` mit
+    `restwert_am` setzt den Wert für diesen Tag, ein leerer `restwert` löscht alle."""
+    nach = {datum_iso(x[0]): zahl(x[1]) for x in roh.get("restwerte") or [] if isinstance(x, (list, tuple)) and len(x) == 2}
+    if "restwert" in roh:
+        roh_wert = str(roh.get("restwert") if roh.get("restwert") is not None else "").strip()
+        if re.fullmatch(r"\d{1,3}(\.\d{3})+", roh_wert):
+            roh_wert = roh_wert.replace(".", "")
+        neu, am = zahl(roh_wert), datum_iso(roh.get("restwert_am"))
+        if neu is None:
+            return []
+        if am and (not nach or nach[max(nach)] != neu):
+            nach[am] = neu
+    return [[t, w] for t, w in sorted(nach.items()) if t and w is not None and w >= 0][-MAX_RESTWERTE:]
+
+
+def prognose_sensoren(gruppen: list[dict[str, Any]]) -> list[str]:
+    felder = ("gesamt_eur", "gesamt_km", "gesamt_von", "gesamt_bis")
+    return [g[f] for g in gruppen for f in felder if _SENSOR.fullmatch(str(g.get(f) or ""))]
+
+
+def prognose(gruppen: list[dict[str, Any]], statistik: dict[str, Any], sensoren: dict[str, Any],
+             heute: date) -> dict[str, Any]:
+    """Je Fahrzeug, was für die Prognose der Gesamtsumme feststeht (ab 1.20.0): `eur` = Summe fürs Auto selbst (alle Raten,
+    Kaufpreis), `km` = damit gefahrene km (ohne Angabe der letzte bekannte Tachostand – gilt fürs neu gekaufte Auto),
+    `monate` = Dauer von `von` bis `bis` (ohne Angabe heute), `restwert` (nicht bei Leasing – das Auto geht zurück)."""
+    def wert(roh: Any) -> Any:
+        return sensoren.get(roh) if isinstance(roh, str) and _SENSOR.fullmatch(roh) else roh
+
+    aus: dict[str, Any] = {}
+    for g in gruppen:
+        eur = zahl(wert(g.get("gesamt_eur")))
+        if g["art"] != "fahrzeug" or g.get("aufteilen") or g.get("aus") or not eur:
+            continue
+        st = (statistik.get("gruppen") or {}).get(g["id"]) or {}
+        km = zahl(wert(g.get("gesamt_km")))
+        e: dict[str, Any] = {"eur": eur, "km": km or st.get("km_stand"), "bis_heute": not g.get("gesamt_bis")}
+        if not km and st.get("km_stand"):
+            e["km_am"] = st.get("km_bis")
+        von, bis = datum_iso(wert(g.get("gesamt_von"))), datum_iso(wert(g.get("gesamt_bis")))
+        if not g.get("gesamt_bis"):
+            bis = heute.isoformat()
+        if von and bis and bis > von:
+            tage = (date.fromisoformat(bis) - date.fromisoformat(von)).days
+            e.update(von=von, bis=bis, monate=round(tage / 30.4375, 1))
+        if g.get("restwerte") and g.get("finanzierung") != "leasing":
+            e["restwert"], e["restwert_am"] = g["restwerte"][-1][1], g["restwerte"][-1][0]
+            e["restwerte"] = g["restwerte"]
+        aus[g["id"]] = e
+    return aus
 
 
 def wahr(wert: Any, standard: bool = False) -> bool:
@@ -1785,6 +1856,8 @@ def auswerten(posten: list[dict[str, Any]], gruppen: list[dict[str, Any]], fahrt
         if staende:
             erg["gruppen"][g["id"]]["km_von"], erg["gruppen"][g["id"]]["km_bis"] = (
                 staende[0][0].isoformat(), staende[-1][0].isoformat())
+            if staende[0][1] > 0:  # echter Tachostand, nicht aufaddierte Monats-km (ab 1.20.0)
+                erg["gruppen"][g["id"]]["km_stand"] = round(staende[-1][1])
         erg["gruppen"][g["id"]]["chronik"] = sum(1 for p in posten if p.get("status") == "zugeordnet" and
                                                   p["gruppe"] == g["id"] and p.get("betrag") is None)
     erg["gesamt"] = statistik(gezaehlt, "gruppe")

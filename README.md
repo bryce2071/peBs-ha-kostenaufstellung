@@ -189,6 +189,9 @@ ansicht: gruppen           # optional: gruppen oder kategorien
   würde (Tanken bzw. Laden wächst mit, alles andere bleibt).
 - Auf gleichem Nenner (ab 1.19.0): beide bei derselben Kilometerzahl – alles zusammen, ohne Leasing/Finanzierung/Kauf und
   nur Laden bzw. Tanken, dazu ein Satz, welche Kostenarten den Unterschied machen.
+- Prognose der Gesamtsumme (ab 1.20.0): was jedes Fahrzeug über die ganze Zeit kostet – alle Raten bzw. der Kaufpreis
+  abzüglich des heutigen Werts plus die hochgerechneten laufenden Kosten, dazu je 100 km. Angaben in „Gruppe bearbeiten“
+  (Zahl oder Sensor); frühere Schätzungen des Werts bleiben mit Datum stehen.
 - Beiträge (Versicherung, Kfz-Steuer, Automobilclub) zählen hier ab 1.17.0 für die Monate, für die sie gelten, nicht am Tag
   der Zahlung. Der Zeitraum kommt aus dem Buchungstext, dem Abstand der Zahlungen oder dem Beleg.
 - Kosten je 100 km (ab 1.16.0): Gesamtkosten geteilt durch die km desselben Zeitraums, für alle Fahrzeuge gleich gerechnet;

@@ -110,6 +110,11 @@
 - Ab 1.19.0 „auf gleichem Nenner“: `_nennerHtml` unter dem Satz zur gleichen Kilometerzahl – alles, ohne Raten
   (`leasing`, `anschaffung`), nur Energie; der Text entsteht aus den Zahlen (bis zu drei Kostenarten ab 0,50 € je 100 km),
   nichts fest behaupten. Nur mit eingeschaltetem „Tanken & Laden“.
+- Ab 1.20.0 Prognose der Gesamtsumme: Gruppen-Felder `gesamt_eur`, `gesamt_km`, `gesamt_von`, `gesamt_bis` (Zahl/Datum oder
+  Sensor, z. B. aus peBs Leasingrechner) und `restwerte` ([[Datum, €]], gesetzt über `restwert`/`restwert_am`; der Wert von
+  heute wird jährlich neu geschätzt). `logik.prognose` löst sie auf (`daten()["prognose"]`), gerechnet wird in der Karte
+  (`_prognoseHtml`): Raten/Kaufpreis − Wert + feste Kosten je Monat × Dauer + Energie je km. Die Jahressummen oben bleiben
+  davon unberührt (Wunsch des Nutzers). Test: `test_prognose_gesamtsumme`.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

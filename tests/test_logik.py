@@ -375,3 +375,32 @@ def test_beitraege_nach_zeitraum():
     s = logik.auswerten(posten, [{"id": "g", "art": "fahrzeug"}], None, date(2026, 12, 29), "2025-01-01")
     j = s["gruppen"]["g"]["jahre"]["2026"]
     assert (j["summe"], j["summe_v"], j["kategorien_v"]) == (300.0, 600.0, {"versicherung": 600.0})
+
+
+def test_prognose_gesamtsumme():
+    """Ab 1.20.0: Summe fürs Auto selbst, km und Dauer – fest eingetragen oder aus Sensoren, Wert mit Verlauf."""
+    sp = _speicher()
+    v = next(g for g in sp["gruppen"] if g["name"] == "Benziner")
+    e = next(g for g in sp["gruppen"] if g["name"] == "Stromer")
+    r = logik.gruppe_aendern(sp, {"id": v["id"], "gesamt_eur": "20.000", "gesamt_von": "01.01.2020", "restwert": "9.000",
+                                  "restwert_am": "2025-12-20"})["gruppe"]
+    assert (r["gesamt_eur"], r["gesamt_von"], r["restwerte"]) == (20000.0, "2020-01-01", [["2025-12-20", 9000.0]])
+    # gleicher Wert: kein neuer Eintrag; anderer Wert: Verlauf; andere Änderungen lassen alles stehen
+    logik.gruppe_aendern(sp, {"id": v["id"], "restwert": "9000", "restwert_am": "2026-01-01"})
+    logik.gruppe_aendern(sp, {"id": v["id"], "restwert": "8000", "restwert_am": "2026-12-01"})
+    r = logik.gruppe_aendern(sp, {"id": v["id"], "notiz": "x"})["gruppe"]
+    assert r["restwerte"] == [["2025-12-20", 9000.0], ["2026-12-01", 8000.0]] and r["gesamt_eur"] == 20000.0
+    logik.gruppe_aendern(sp, {"id": e["id"], "finanzierung": "leasing", "gesamt_eur": "sensor.summe",
+                              "gesamt_km": "sensor.km", "gesamt_von": "2024-09-01", "gesamt_bis": "sensor.ende",
+                              "restwert": "5000", "restwert_am": "2026-12-01"})
+    assert logik.prognose_sensoren(sp["gruppen"]) == ["sensor.summe", "sensor.km", "sensor.ende"]
+    stat = {"gruppen": {v["id"]: {"km_stand": 81420, "km_bis": "2026-12-02"}}}
+    p = logik.prognose(sp["gruppen"], stat, {"sensor.summe": "24000.5", "sensor.km": "150000", "sensor.ende": "2028-09-01"},
+                       HEUTE)
+    assert (p[v["id"]]["eur"], p[v["id"]]["km"], p[v["id"]]["restwert"]) == (20000.0, 81420, 8000.0)
+    assert p[v["id"]]["bis_heute"] and p[v["id"]]["bis"] == HEUTE.isoformat()
+    assert (p[e["id"]]["eur"], p[e["id"]]["km"], p[e["id"]]["monate"]) == (24000.5, 150000.0, 48.0)
+    assert "restwert" not in p[e["id"]]  # Leasing: das Auto geht zurück
+    # Sensor nicht da: keine Prognose statt falscher Zahlen; leerer Wert löscht den Verlauf
+    assert e["id"] not in logik.prognose(sp["gruppen"], stat, {}, HEUTE)
+    assert "restwerte" not in logik.gruppe_aendern(sp, {"id": v["id"], "restwert": ""})["gruppe"]

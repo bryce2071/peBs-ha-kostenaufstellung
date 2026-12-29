@@ -188,6 +188,30 @@
         "km_sensor": {
           "name": "km-Stand-Sensor",
           "description": "Bei Art fahrzeug: Sensor mit dem Tachostand (für die Kosten je 100 km)"
+        },
+        "gesamt_eur": {
+          "name": "Prognose: Gesamtsumme",
+          "description": "Bei Art fahrzeug: alle Raten bzw. der Kaufpreis in Euro – Zahl oder Sensor"
+        },
+        "gesamt_km": {
+          "name": "Prognose: km insgesamt",
+          "description": "km über die ganze Zeit – Zahl oder Sensor, leer = letzter Tachostand"
+        },
+        "gesamt_von": {
+          "name": "Prognose: ab",
+          "description": "Beginn (Kauf bzw. Vertrag) – Datum oder Sensor"
+        },
+        "gesamt_bis": {
+          "name": "Prognose: bis",
+          "description": "Ende (Vertragsende) – Datum oder Sensor, leer = heute"
+        },
+        "restwert": {
+          "name": "Heutiger Wert",
+          "description": "Geschätzter Wert des Fahrzeugs in Euro; frühere Werte bleiben mit Datum stehen, leer löscht alle"
+        },
+        "restwert_am": {
+          "name": "Wert geschätzt am",
+          "description": "Datum der Schätzung, ohne Angabe heute"
         }
       }
     },
