@@ -171,5 +171,8 @@ async def fahrtenbuch_holen(hass: HomeAssistant) -> dict[str, Any]:
             monate.append({"monat": str(u["monat"]), "e": u.get("mg") or {}, "v": u.get("astra") or {}})
     tankungen = [{k: t.get(k) for k in ("id", "datum", "km_stand", "liter", "eur", "notiz", "beleg", "km_geschaetzt")}
                  for t in r.get("tankungen") or [] if isinstance(t, dict) and t.get("id")]
-    return {"da": True, "namen": {"e": str(namen.get("e") or ""), "v": str(namen.get("v") or "")},
+    # ab 1.18.0: gemessene Energiekosten je 100 km (Tankungen mit km-Stand) – für „bei gleichen km“
+    gesamt = r.get("summe_gesamt") if isinstance(r.get("summe_gesamt"), dict) else {}
+    eur_100 = logik.zahl((gesamt.get("astra") or {}).get("eur100"))
+    return {"da": True, "eur_100": {"v": eur_100} if eur_100 else {}, "namen": {"e": str(namen.get("e") or ""), "v": str(namen.get("v") or "")},
             "seit": logik.datum_iso(r.get("seit")), "tankungen": tankungen, "monate": monate}

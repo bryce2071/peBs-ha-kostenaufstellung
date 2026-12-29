@@ -104,6 +104,9 @@
   Sensor. `summe`/`kategorien` bleiben nach Datum („Ausgaben“, „Je Monat“). Karte: `_imZeitraum` zeigt Beiträge der
   Fahrzeuge in jedem Jahr, für das sie gelten, `_davon` den Betrag dafür; das Diagramm im Fahrzeug ist immer verteilt.
   Test: `test_beitraege_nach_zeitraum`.
+- Ab 1.18.0 „bei gleicher Kilometerzahl“: Karte `_gleicheKm` (Energie wächst mit den km, der Rest bleibt; bei geschätzten km
+  mit den gemessenen Kosten aus `fahrtenbuch.liste` → `summe_gesamt.astra.eur100`, hier `fahrtenbuch.eur_100.v`), angezeigt
+  in `_ergebnisHtml` in der Kachel und als Satz darunter, bezogen auf das meistgefahrene Fahrzeug.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

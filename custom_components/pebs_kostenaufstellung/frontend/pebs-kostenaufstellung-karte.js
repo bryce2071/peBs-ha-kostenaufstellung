@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.17.0";
+  const VERSION = "1.18.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -363,6 +363,7 @@
     .kpis.ergebnis { grid-template-columns:repeat(auto-fit, minmax(min(150px, 46%), 1fr)); max-width:640px; }
     .kpi.erg .w { font-size:1.35rem; }
     .kpi.erg .s { white-space:normal; }
+    .kpi.erg .gleich { margin-top:4px; color:var(--primary-text-color); }
     .satz { font-size:.9rem; margin:0 0 8px; }
     .vergleich-rahmen { overflow-x:auto; margin-top:6px; }
     .vergleich th .leg { justify-content:flex-end; margin:0; }
@@ -3689,6 +3690,7 @@
           "<b>Je Monat</b>: Säulen je Gruppe; antippen zeigt die Beträge. „Jahresbeiträge verteilen“ legt Versicherung, Kfz-Steuer und andere Jahresbeiträge (bzw. den Zeitraum laut Beleg) anteilig auf ihre Monate – so springt kein Monat nach oben. Die Summen bleiben gleich.",
           "<b>Gesamtkosten je Fahrzeug</b> (neu in 1.15): alles, was ein Auto kostet – seine eigenen Posten, Tanken bzw. Laden und sein Anteil an den gemeinsamen Autokosten (bei zwei Autos je die Hälfte). Mit den beiden Knöpfen nimmst du Tanken & Laden oder den Anteil heraus; das gilt für die Tabelle und die Fahrzeuge darunter, auf allen Geräten. „Ausgaben“ ganz oben und „Je Monat“ zeigen immer alles, jeden Posten einmal.",
 "<b>Kosten je 100 km</b> (neu in 1.16): die Gesamtkosten geteilt durch die km, die das Auto im selben Zeitraum gefahren ist – so stehen beide auf demselben Nenner. „€ je 100 km“ schaltet die ganze Tabelle um, dann siehst du auch, was davon auf Leasing, Strom oder Versicherung fällt. Die km kommen vom Tacho-Sensor (in „Gruppe bearbeiten“), aus den Tankungen im Fahrtenbuch und aus deinen Einträgen mit km-Stand. Fehlen Stände für einen Teil des Zeitraums, wird mit dem bekannten Schnitt hochgerechnet; dann steht „ca.“ dabei.",
+          "<b>Bei gleicher Kilometerzahl</b> (neu in 1.18): Feste Kosten wie Versicherung und Steuer verteilen sich bei einem viel gefahrenen Auto auf mehr km – deshalb steht beim anderen dazu, was es bei derselben Kilometerzahl kosten würde. Tanken bzw. Laden wächst dabei mit den km, alles andere bleibt gleich. Mehr Verschleiß (Inspektionen, Reifen, Reparaturen) und der Wertverlust sind nicht eingerechnet.",
           "<b>Gruppen / Kategorien</b>: Liste nach Gruppe (Fahrzeug, Haus …) oder quer über alle Gruppen nach Kategorie (z. B. alle Versicherungen).",
         ])}
         ${PebsWeitergeben.knoepfe(this, { id: `kosten:ueberblick:${per.jahr}`, titel: `Kostenaufstellung ${per.text}`, text, quelle: HERKUNFT, tags: ["Finanzen"] }, { kompakt: true })}
@@ -3773,18 +3775,34 @@
       return `${v.ca ? "ca. " : ""}${eur(v.eur_100)}/100${NB}km`;
     }
 
+    // Was ein Auto kosten würde, wenn es so viel gefahren wäre wie das meistgefahrene (ab 1.18.0): Tanken bzw. Laden
+    // wächst mit den km, alles andere bleibt. Sind die km nur geschätzt, gilt der im Fahrtenbuch gemessene Verbrauch.
+    _gleicheKm({ g, v }, km) {
+      if (!v.km || !km) return null;
+      const gemessen = this._d?.fahrtenbuch?.eur_100?.[g.fahrtenbuch];
+      const je100 = v.ca && gemessen ? gemessen : (v.energie / v.km) * 100;
+      const fest = v.gesamt - (v.vk.energie ? v.energie : 0);
+      const gesamt = fest + (v.vk.energie ? (je100 * km) / 100 : 0);
+      return { gesamt, eur_100: (gesamt / km) * 100, je100 };
+    }
+
     // Endergebnis in einem Satz: was 100 km kosten und welches Auto günstiger ist
     _ergebnisHtml(autos) {
       const mit = autos.filter((x) => x.v.eur_100).sort((a, b) => a.v.eur_100 - b.v.eur_100);
       if (!mit.length) return "";
-      const kachel = ({ g, v }) => `<div class="kpi erg" style="--gfarbe:${this._gruppeFarbe(g.id)}"><div class="l">${esc(g.name)} – Kosten je 100 km</div><div class="w">${v.ca ? "ca. " : ""}${eur(v.eur_100)}</div><div class="s">${eur(v.gesamt)} ÷ ${v.ca ? "geschätzt " : ""}${zahlF(v.km)} km</div></div>`;
+      const viel = mit.reduce((x, y) => (y.v.km > x.v.km ? y : x));
+      const gleich = mit.filter((x) => x !== viel && x.v.km < viel.v.km * 0.95).map((x) => ({ ...x, w: this._gleicheKm(x, viel.v.km) }));
+      const kachel = ({ g, v }) => `<div class="kpi erg" style="--gfarbe:${this._gruppeFarbe(g.id)}"><div class="l">${esc(g.name)} – Kosten je 100 km</div><div class="w">${v.ca ? "ca. " : ""}${eur(v.eur_100)}</div><div class="s">${eur(v.gesamt)} ÷ ${v.ca ? "geschätzt " : ""}${zahlF(v.km)} km</div>${gleich.filter((x) => x.g === g).map((x) => `<div class="s gleich">bei ${zahlF(viel.v.km)} km wie ${esc(viel.g.name)}: <b>ca. ${eur(x.w.eur_100)}</b></div>`).join("")}</div>`;
       let satz = "";
       if (mit.length > 1) {
         const [a, b] = [mit[0], mit[mit.length - 1]];
         const diff = b.v.eur_100 - a.v.eur_100;
         satz = diff < 0.005 ? "Beide kosten gleich viel." : `<b>${esc(a.g.name)}</b> ist je 100 km um <b>${eur(diff)}</b> günstiger als ${esc(b.g.name)}${mit.some((x) => x.v.ca) ? " – mit geschätzten km gerechnet" : ""}.`;
       }
-      return `<div class="kpis ergebnis">${autos.filter((x) => x.v.eur_100).map(kachel).join("")}</div>${satz ? `<div class="satz">${satz}</div>` : ""}`;
+      return `<div class="kpis ergebnis">${autos.filter((x) => x.v.eur_100).map(kachel).join("")}</div>${satz ? `<div class="satz">${satz}</div>` : ""}${gleich.map((x) => {
+        const d = viel.v.eur_100 - x.w.eur_100;
+        return `<div class="satz">Bei gleicher Kilometerzahl (${zahlF(viel.v.km)} km) würde <b>${esc(x.g.name)}</b> insgesamt ca. ${eur(x.w.gesamt, 0)} kosten, also <b>ca. ${eur(x.w.eur_100)}</b> je 100 km – ${Math.abs(d) < 0.005 ? "gleich viel wie" : `${eur(Math.abs(d))} ${d > 0 ? "günstiger" : "teurer"} als`} ${esc(viel.g.name)}.${x.v.vk.energie ? ` <span class="klein">Gerechnet mit ${eur(x.w.je100)} ${x.g.fahrtenbuch === "e" ? "Laden" : "Tanken"} je 100 km, alles andere unverändert (mehr Verschleiß nicht eingerechnet).</span>` : ""}</div>`;
+      }).join("")}`;
     }
 
     _vollKnoepfe() {

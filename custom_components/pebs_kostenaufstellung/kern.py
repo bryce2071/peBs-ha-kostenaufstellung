@@ -295,7 +295,7 @@ class Kern:
                         **({"bezuege": b} if (b := logik.verbund_bezuege(p)) else {})} for p in sichtbar],
             "statistik": self.statistik,
             "offen": self.offen_anzahl(),
-            "fahrtenbuch": {k: (self.q.get("fahrtenbuch") or {}).get(k) for k in ("da", "namen", "seit")},
+            "fahrtenbuch": {k: (self.q.get("fahrtenbuch") or {}).get(k) for k in ("da", "namen", "seit", "eur_100")},
             "regeln": self.sp["regeln"],
             "einstellungen": self.sp["einstellungen"],
             "eintraege": len(self.sp["eintraege"]),
