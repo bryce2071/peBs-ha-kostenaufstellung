@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.14.2";
+  const VERSION = "1.15.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -359,6 +359,19 @@
     .chronik .ce .d { font-size:.74rem; color:var(--secondary-text-color); font-variant-numeric:tabular-nums; padding-top:1px; }
     .chronik .ce ha-icon { --mdc-icon-size:16px; color:var(--secondary-text-color); }
     .chronik .ce .x { color:var(--secondary-text-color); font-size:.76rem; }
+    .vergleich-rahmen { overflow-x:auto; margin-top:6px; }
+    .vergleich th .leg { justify-content:flex-end; margin:0; }
+    .vergleich tr.summe td { font-weight:700; border-top:2px solid var(--primary-text-color); }
+    .vergleich tr.ohne td, .kat.ohne > .katzeile, .kpi.ohne .w { opacity:.5; }
+    .vergleich tr.text td { white-space:normal; vertical-align:top; }
+    .chips.vk { margin:4px 0 8px; }
+    .katzeile .vorschau { grid-column:2 / 4; }
+    .bereiche { padding:0 2px 8px 32px; }
+    .br { display:grid; grid-template-columns:20px minmax(0, 1fr) auto; gap:8px; align-items:center; padding:5px 0; font-size:.85rem; border-top:1px solid var(--divider-color); }
+    .br:first-child { border-top:0; }
+    .br > ha-icon { --mdc-icon-size:17px; color:var(--secondary-text-color); }
+    .br.kopf { font-weight:600; }
+    .br .z { font-variant-numeric:tabular-nums; white-space:nowrap; }
     table { width:100%; border-collapse:collapse; font-size:.84rem; }
     th, td { padding:6px 4px; border-bottom:1px solid var(--divider-color); text-align:left; vertical-align:top; }
     th { font-size:.74rem; color:var(--secondary-text-color); font-weight:600; }
@@ -3379,7 +3392,8 @@
     _gruppen(mitAus = false) {
       let g = this._alleGruppen().filter((x) => mitAus || !x.aus);
       const arten = [].concat(this._c?.arten || []).map(String);
-      if (arten.length) g = g.filter((x) => arten.includes(x.art));
+      // ab 1.15.0: eine Karte nur für Fahrzeuge zeigt auch die gemeinsamen Autokosten (z. B. „Parken & Maut“)
+      if (arten.length) g = g.filter((x) => arten.includes(x.art) || (x.aufteilen && arten.includes("fahrzeug")));
       const namen = [].concat(this._c?.gruppen || []).map((x) => norm(x));
       if (namen.length) g = g.filter((x) => namen.includes(norm(x.name)) || namen.includes(norm(x.id)));
       return g;
@@ -3633,17 +3647,13 @@
       }
       const n = Math.max(1, monateZwischen(per.von, per.bis).length);
       const offen = (this._d.posten || []).filter((p) => p.status === "offen" && this._fuerKarte(p)).length;
-      const fahrzeuge = gruppen.filter((g) => g.art === "fahrzeug" && this._stat(g.id)?.eur_km);
       const kpis = `<div class="kpis">
         <div class="kpi"><div class="l">Ausgaben ${esc(per.text)}</div><div class="w">${eur(summe)}</div><div class="s">${anzahl} Posten${erst ? ` · ${eur(erst)} erstattet` : ""}</div></div>
         <div class="kpi"><div class="l">Ø pro Monat</div><div class="w">${eur(summe / n)}</div><div class="s">${n} ${n === 1 ? "Monat" : "Monate"}</div></div>
         <div class="kpi"><div class="l">Ø pro Jahr</div><div class="w">${eur((summe / n) * 12, 0)}</div><div class="s">hochgerechnet</div></div>
         ${offen ? `<div class="kpi" data-aktion="ohneZeigen" style="cursor:pointer"><div class="l">Ohne Gruppe</div><div class="w" style="color:#f47230">${offen}</div><div class="s">zuordnen</div></div>` : ""}
       </div>`;
-      const vergleich = fahrzeuge.length ? `<table class="vergleich"><tr><th>Fahrzeug</th><th class="z">km</th><th class="z">Kosten dabei</th><th class="z">€/km</th></tr>${fahrzeuge.map((g) => {
-        const s = this._stat(g.id);
-        return `<tr><td><span class="leg"><span><i style="background:${this._gruppeFarbe(g.id)}"></i>${esc(g.name)}</span></span></td><td class="z">${zahlF(s.km)}</td><td class="z">${eur(s.km_kosten)}</td><td class="z"><b>${zahlF(s.eur_km, 2)}${NB}€</b></td></tr>`;
-      }).join("")}</table><div class="klein">€/km nur für die Monate, in denen das Fahrtenbuch die km kennt (${esc(this._kmMonateText(fahrzeuge))}) – Jahresbeiträge anteilig, alle Kosten der Gruppe (Energie, Leasing, Versicherung, Steuer, Werkstatt …).</div>` : "";
+      const vergleich = this._vergleichHtml(gruppen);
       const leg = gruppen.map((g) => `<span><i style="background:${this._gruppeFarbe(g.id)}"></i>${esc(g.name)}</span>`).join("");
       const text = this._ueberblickText(gruppen, per, summe, n);
       return `<div class="ueberblick" data-anker="ueberblick">
@@ -3651,14 +3661,166 @@
         <h3><ha-icon icon="mdi:chart-bar-stacked"></ha-icon>Je Monat<span class="r"><button class="chip ${this._verteilt ? "an" : ""}" data-aktion="verteilt" title="Jahresbeiträge (Versicherung, Steuer …) anteilig auf ihre Monate">${this._verteilt ? "✓ " : ""}Jahresbeiträge verteilen</button></span></h3>
         <div class="chart" data-chart="gesamt"></div>
         ${gruppen.length > 1 ? `<div class="leg">${leg}</div>` : ""}
-        ${vergleich ? `<h3><ha-icon icon="mdi:car-multiple"></ha-icon>Fahrzeuge im Vergleich</h3>${vergleich}` : ""}
+        ${vergleich}
         ${this._hilfe("ueberblick", "So funktioniert's", [
           "<b>Zeitraum</b> oben wählen: ein Jahr oder „Alle“ (ab dem Startdatum in den Einstellungen). Ø pro Monat teilt durch die Monate des Zeitraums bis heute.",
           "<b>Je Monat</b>: Säulen je Gruppe; antippen zeigt die Beträge. „Jahresbeiträge verteilen“ legt Versicherung, Kfz-Steuer und andere Jahresbeiträge (bzw. den Zeitraum laut Beleg) anteilig auf ihre Monate – so springt kein Monat nach oben. Die Summen bleiben gleich.",
-          "<b>€/km</b> rechnet alle Kosten eines Fahrzeugs (Jahresbeiträge anteilig) durch die km aus dem Fahrtenbuch – nur für die Monate, in denen das Fahrtenbuch km kennt.",
+          "<b>Gesamtkosten je Fahrzeug</b> (neu in 1.15): alles, was ein Auto kostet – seine eigenen Posten, Tanken bzw. Laden und sein Anteil an den gemeinsamen Autokosten (bei zwei Autos je die Hälfte). Mit den beiden Knöpfen nimmst du Tanken & Laden oder den Anteil heraus; das gilt für die Tabelle und die Fahrzeuge darunter, auf allen Geräten. „Ausgaben“ ganz oben und „Je Monat“ zeigen immer alles, jeden Posten einmal.",
+          "<b>€/km</b> rechnet diese Gesamtkosten (Jahresbeiträge anteilig) durch die km aus dem Fahrtenbuch – nur für die Monate, in denen das Fahrtenbuch km kennt.",
           "<b>Gruppen / Kategorien</b>: Liste nach Gruppe (Fahrzeug, Haus …) oder quer über alle Gruppen nach Kategorie (z. B. alle Versicherungen).",
         ])}
         ${PebsWeitergeben.knoepfe(this, { id: `kosten:ueberblick:${per.jahr}`, titel: `Kostenaufstellung ${per.text}`, text, quelle: HERKUNFT, tags: ["Finanzen"] }, { kompakt: true })}
+      </div>`;
+    }
+
+    // ------------------------------------------------------------------ Gesamtkosten je Fahrzeug (ab 1.15.0)
+    _vk() {
+      return { energie: true, allgemein: true, ...(this._d?.einstellungen?.vollkosten || {}) };
+    }
+
+    _energie(k) {
+      return !!this._kat(k).energie;
+    }
+
+    // Eigene Posten (mit oder ohne Tanken/Laden) und der Anteil an den gemeinsamen Autokosten – null, wenn kein Fahrzeug
+    _voll(g) {
+      const st = this._d?.statistik || {};
+      if (!(st.aufteilung?.fahrzeuge || []).includes(g?.id)) return null;
+      const per = this._periode();
+      const vk = this._vk();
+      const s = this._stat(g.id);
+      const a = st.anteil?.jahre?.[per.jahr];
+      const kats = Object.entries(s?.kategorien || {});
+      const energie = kats.filter(([k]) => this._energie(k)).reduce((x, [, v]) => x + v, 0);
+      const eigen = (s?.summe || 0) - energie;
+      const anteil = a?.summe || 0;
+      const gesamt = eigen + (vk.energie ? energie : 0) + (vk.allgemein ? anteil : 0);
+      const n = Math.max(1, s?.monate_n || 0, vk.allgemein ? a?.monate_n || 0 : 0);
+      const v = { eigen, energie, anteil, gesamt, n, oe_monat: gesamt / n, oe_jahr: (gesamt / n) * 12, anzahl: s?.anzahl || 0,
+        erstattungen: s?.erstattungen || 0, km: s?.km || 0, eur_km: null, km_kosten: 0, km_monate: s?.km_monate || [],
+        teiler: st.aufteilung.fahrzeuge.length, vk };
+      if (v.km) {
+        const reihe = this._vollReihe(g.id, true);
+        v.km_kosten = v.km_monate.reduce((x, m) => x + Object.values(reihe[m] || {}).reduce((y, z) => y + z, 0), 0);
+        v.eur_km = v.km_kosten / v.km;
+      }
+      return v;
+    }
+
+    // Monatsreihe eines Fahrzeugs wie _voll: ohne Tanken/Laden bzw. mit „_anteil“, je nach den beiden Knöpfen
+    _vollReihe(gid, verteilt) {
+      const vk = this._vk();
+      const eigen = this._monatsreihe(gid, verteilt);
+      const teil = (vk.allgemein && this._d?.statistik?.anteil?.[verteilt ? "monate_verteilt" : "monate"]) || {};
+      const aus = {};
+      for (const m of new Set([...Object.keys(eigen), ...Object.keys(teil)])) {
+        aus[m] = Object.fromEntries(Object.entries(eigen[m] || {}).filter(([k]) => vk.energie || !this._energie(k)));
+        const x = Object.values(teil[m] || {}).reduce((p, q) => p + q, 0);
+        if (x) aus[m]._anteil = x;
+      }
+      return aus;
+    }
+
+    // Anteil eines Fahrzeugs je gemeinsamer Gruppe und Kategorie: [{ gid, name, summe, kats: [[Kategorie, Betrag]] }]
+    _anteilTeile() {
+      const kats = this._d?.statistik?.anteil?.jahre?.[this._periode().jahr]?.kategorien || {};
+      const nach = {};
+      for (const [k, v] of Object.entries(kats)) {
+        const [gid, kat] = k.split("|");
+        const t = (nach[gid] ||= { gid, name: this._gruppe(gid)?.name || gid, summe: 0, kats: [] });
+        t.summe += v;
+        t.kats.push([kat, v]);
+      }
+      return Object.values(nach).sort((x, y) => Math.abs(y.summe) - Math.abs(x.summe));
+    }
+
+    _teilerText(n) {
+      return n === 1 ? "ganz" : n === 2 ? "je zur Hälfte" : `je zu 1/${n}`;
+    }
+
+    _anteilFarbe() {
+      return this._farben()[7];
+    }
+
+    _vollText(v) {
+      const teile = [`eigene Kosten ${eur(v.eigen)}`, `Tanken/Laden ${eur(v.energie)}${v.vk.energie ? "" : " (nicht mitgerechnet)"}`];
+      if (v.anteil) teile.push(`Anteil gemeinsame Autokosten ${eur(v.anteil)}${v.vk.allgemein ? "" : " (nicht mitgerechnet)"}`);
+      return `${eur(v.gesamt)} (Ø ${eur(v.oe_monat)}/Monat${v.eur_km ? `, ${zahlF(v.eur_km, 2)} €/km` : ""}) – ${teile.join(", ")}`;
+    }
+
+    _vollKnoepfe() {
+      const vk = this._vk();
+      const teilen = !!this._d?.statistik?.anteil;
+      const knopf = (k, icon, text) => `<button class="${vk[k] ? "an" : ""}" data-aktion="vollkosten|${k}" aria-pressed="${vk[k] ? "true" : "false"}"><ha-icon icon="${icon}"></ha-icon>${vk[k] ? "✓ " : ""}${text}</button>`;
+      return `<div class="chips vk">${knopf("energie", "mdi:ev-station", "Tanken & Laden")}${teilen ? knopf("allgemein", "mdi:call-split", "Anteil Allgemeinkosten") : ""}</div>`;
+    }
+
+    // Gesamtkosten der Fahrzeuge nebeneinander: Zeilen = Kostenarten, Spalten = Fahrzeuge
+    _vergleichHtml(gruppen) {
+      const autos = gruppen.map((g) => ({ g, v: this._voll(g), s: this._stat(g.id) })).filter((x) => x.v && (x.s || x.v.anteil));
+      if (!autos.length) return "";
+      const vk = this._vk();
+      const fin = this._d?.finanzierung || {};
+      const zeile = (name, werte, klasse = "") => `<tr class="${klasse}"><td>${name}</td>${werte.map((w) => `<td class="z">${w}</td>`).join("")}</tr>`;
+      const kats = (this._d.kategorien || []).filter((k) => autos.some((x) => x.s?.kategorien?.[k.id] !== undefined));
+      const zeilen = kats.map((k) => zeile(`${esc(k.name)}${k.energie && !vk.energie ? ` <span class="klein">nicht mitgerechnet</span>` : ""}`,
+        autos.map((x) => (x.s?.kategorien?.[k.id] !== undefined ? eur(x.s.kategorien[k.id]) : "–")), k.energie && !vk.energie ? "ohne" : ""));
+      for (const t of this._anteilTeile()) {
+        zeilen.push(zeile(`Anteil „${esc(t.name)}“ <span class="klein">${vk.allgemein ? this._teilerText(autos[0].v.teiler) : "nicht mitgerechnet"}</span>`, autos.map(() => eur(t.summe)), vk.allgemein ? "" : "ohne"));
+      }
+      const mitKm = autos.filter((x) => x.v.eur_km);
+      return `<h3><ha-icon icon="mdi:car-multiple"></ha-icon>Gesamtkosten je Fahrzeug</h3>${this._vollKnoepfe()}
+        <div class="vergleich-rahmen"><table class="vergleich"><tr><th>${esc(this._periode().text)}</th>${autos.map(({ g }) => `<th class="z"><span class="leg"><span><i style="background:${this._gruppeFarbe(g.id)}"></i>${esc(g.name)}</span></span></th>`).join("")}</tr>
+        ${autos.some((x) => x.g.finanzierung) ? zeile("Bezahlung", autos.map((x) => `<span class="klein">${esc(fin[x.g.finanzierung] || "–")}</span>`), "text") : ""}
+        ${zeilen.join("")}
+        ${zeile("Gesamt", autos.map((x) => eur(x.v.gesamt)), "summe")}
+        ${zeile("Ø pro Monat", autos.map((x) => eur(x.v.oe_monat)))}
+        ${mitKm.length ? zeile("Kosten je km *", autos.map((x) => (x.v.eur_km ? `<b>${zahlF(x.v.eur_km, 2)}${NB}€</b><br><span class="klein">${zahlF(x.v.km)}${NB}km</span>` : "–"))) : ""}
+        </table></div>${mitKm.length ? `<div class="klein">* nur für die Monate, in denen das Fahrtenbuch die km kennt (${esc(this._kmMonateText(mitKm.map((x) => x.g)))}) – Jahresbeiträge anteilig.</div>` : ""}`;
+    }
+
+    // Anteil an den gemeinsamen Autokosten als eigene Zeile im Fahrzeug, aufklappbar mit Herkunft
+    _anteilHtml(g, v, max) {
+      const teile = this._anteilTeile();
+      if (!teile.length) return "";
+      const auf = this._offen.has(`anteil:${g.id}`);
+      const farbe = this._anteilFarbe();
+      return `<div class="kat ${auf ? "auf" : ""} ${v.vk.allgemein ? "" : "ohne"}" data-anker="anteil:${esc(g.id)}">
+        <div class="katzeile" data-aktion="auf|anteil:${esc(g.id)}" role="button" aria-expanded="${auf ? "true" : "false"}">
+          <ha-icon icon="mdi:call-split" style="color:${farbe}"></ha-icon>
+          <span class="n">Anteil Allgemeinkosten <span class="klein">(${v.vk.allgemein ? this._teilerText(v.teiler) : "nicht mitgerechnet"})</span></span>
+          <span class="b">${eur(v.anteil)}</span><ha-icon class="pfeil" icon="mdi:chevron-down"></ha-icon>
+          <div class="balken"><div style="width:${Math.min(100, Math.max(2, (Math.abs(v.anteil) / max) * 100)).toFixed(1)}%;background:${farbe}"></div></div>
+        </div>
+        ${auf ? `<div class="bereiche">${teile.map((t) => `<div class="br kopf"><ha-icon icon="${esc(this._gruppe(t.gid)?.icon || "mdi:folder-outline")}"></ha-icon><span><button class="link" data-aktion="zuGruppe|${esc(t.gid)}">${esc(t.name)}</button></span><span class="z">${eur(t.summe)}</span></div>
+          ${t.kats.map(([k, b]) => `<div class="br"><ha-icon icon="${esc(this._kat(k).icon)}"></ha-icon><span>${esc(this._kat(k).name)} <span class="klein">von ${eur(b * v.teiler)}</span></span><span class="z">${eur(b)}</span></div>`).join("")}`).join("")}</div>` : ""}
+      </div>`;
+    }
+
+    // Bereiche ohne Kosten im Zeitraum: was bei diesem Fahrzeug noch kommen kann
+    _bereicheHtml(g, posten, kats) {
+      const per = this._periode();
+      const anteil = {};
+      for (const t of this._anteilTeile()) for (const [k, b] of t.kats) (anteil[k] ||= []).push(`${eur(b)} über „${t.name}“`);
+      const bezahlt = ["abbezahlt", "bezahlt"].includes(g.finanzierung);
+      const liste = (this._d.kategorien || []).filter((k) => {
+        const nur = k.bereich?.nur;
+        if (!k.bereich || kats[k.id] !== undefined) return false;
+        if (nur === "leasing") return g.finanzierung === "leasing";
+        return !nur || !g.fahrtenbuch || g.fahrtenbuch === nur;
+      });
+      if (!liste.length) return "";
+      const auf = this._offen.has(`leer:${g.id}`);
+      const text = (k) => {
+        if (k.id === "leasing" && bezahlt) return `${this._d.finanzierung?.[g.finanzierung] || "bezahlt"} – keine Raten mehr`;
+        const info = posten.find((p) => p.kategorie === k.id); // Schreiben ohne Betrag, z. B. Steuerbefreiung
+        return [anteil[k.id] ? `anteilig ${anteil[k.id].join(", ")}` : "", info ? info.titel : k.bereich.text].filter(Boolean).join(" · ");
+      };
+      return `<div class="kat ${auf ? "auf" : ""}" data-anker="leer:${esc(g.id)}">
+        <div class="katzeile" data-aktion="auf|leer:${esc(g.id)}" role="button" aria-expanded="${auf ? "true" : "false"}"><ha-icon icon="mdi:playlist-check"></ha-icon>
+          <span class="n">Ohne eigene Kosten ${esc(per.jahr === "alle" ? "bisher" : per.jahr)} <span class="klein">(${liste.length})</span></span><span class="b"></span><ha-icon class="pfeil" icon="mdi:chevron-down"></ha-icon>
+          ${auf ? "" : `<div class="vorschau klein">${esc(liste.map((k) => k.name).join(", "))}</div>`}</div>
+        ${auf ? `<div class="bereiche">${liste.map((k) => `<div class="br"><ha-icon icon="${esc(k.icon)}"></ha-icon><span>${esc(k.name)}<div class="klein">${esc(text(k))}</div></span><span class="z">${eur(0)}</span></div>`).join("")}</div>` : ""}
       </div>`;
     }
 
@@ -3674,9 +3836,11 @@
       const zeilen = [`Ausgaben ${per.text}: ${eur(summe)} (Ø ${eur(summe / n)} pro Monat)`];
       for (const g of gruppen) {
         const s = this._stat(g.id);
+        const v = this._voll(g);
+        if (v) zeilen.push(`Gesamtkosten ${g.name}: ${this._vollText(v)}`);
         if (!s) continue;
         const kats = Object.entries(s.kategorien || {}).slice(0, 4).map(([k, v]) => `${this._kat(k).name} ${eur(v)}`).join(", ");
-        zeilen.push(`${g.name}: ${eur(s.summe)} (Ø ${eur(s.oe_monat)}/Monat${s.eur_km ? `, ${zahlF(s.eur_km, 2)} €/km` : ""})${kats ? ` – ${kats}` : ""}`);
+        zeilen.push(`${g.name}: ${eur(s.summe)} (Ø ${eur(s.oe_monat)}/Monat${!v && s.eur_km ? `, ${zahlF(s.eur_km, 2)} €/km` : ""})${kats ? ` – ${kats}` : ""}`);
       }
       return zeilen.join("\n");
     }
@@ -3687,12 +3851,16 @@
       return this._gruppen().map((g) => {
         const s = this._stat(g.id);
         const auf = this._offen.has(`g:${g.id}`) || (this._suche && this._posten((p) => p.gruppe === g.id && p.status === "zugeordnet").length);
-        const unter = s ? [`Ø ${eur(s.oe_monat)}/Monat`, `${s.anzahl} Posten`, s.eur_km ? `${zahlF(s.eur_km, 2)} €/km` : ""].filter(Boolean).join(" · ") : "keine Ausgaben";
+        const v = this._voll(g);
+        const w = v || s;
+        const zusatz = v ? this._d.finanzierung?.[g.finanzierung] : g.aufteilen && this._d.statistik?.aufteilung?.fahrzeuge?.length
+          ? `zählt ${this._teilerText(this._d.statistik.aufteilung.fahrzeuge.length)} bei ${this._d.statistik.aufteilung.fahrzeuge.map((x) => this._gruppe(x)?.name).join(" und ")} mit` : "";
+        const unter = [...(s || v?.gesamt ? [`Ø ${eur(w.oe_monat)}/Monat`, `${w.anzahl} Posten`, w.eur_km ? `${zahlF(w.eur_km, 2)} €/km` : ""] : ["keine Ausgaben"]), zusatz].filter(Boolean).join(" · ");
         return `<div class="gruppe ${auf ? "auf" : ""}" style="--gfarbe:${this._gruppeFarbe(g.id)}" data-anker="g:${esc(g.id)}">
           <div class="kopfzeile" data-aktion="auf|g:${esc(g.id)}" role="button" aria-expanded="${auf ? "true" : "false"}">
             <div class="sym"><ha-icon icon="${esc(g.icon || "mdi:folder-outline")}"></ha-icon></div>
             <div class="mitte"><div class="n">${esc(g.name)}${this._cz(`kosten:gruppe:${g.id}:${per.jahr}`, this._posten((p) => p.gruppe === g.id).map((p) => `kosten:${p.key}`))}</div><div class="u">${esc(unter)}</div></div>
-            <div class="b">${eur(s?.summe || 0)}<small>${esc(per.text)}</small></div>
+            <div class="b">${eur(w?.gesamt ?? s?.summe ?? 0)}<small>${esc(per.text)}</small></div>
             <ha-icon class="pfeil" icon="mdi:chevron-double-down"></ha-icon>
           </div>
           ${auf ? `<div class="gruppe-inhalt">${this._gruppeInhaltHtml(g, s)}</div>` : ""}
@@ -3708,10 +3876,29 @@
       const kats = {};
       for (const p of mitBetrag) kats[p.kategorie] = (kats[p.kategorie] || 0) + p.betrag;
       const reihe = Object.entries(kats).sort((a, b) => b[1] - a[1]);
+      const voll = this._voll(g);
       const max = Math.max(1, ...reihe.map(([, v]) => Math.abs(v)));
       const teile = [];
       if (g.art === "person") teile.push(this._personInfoHtml(g));
-      if (s) {
+      if (voll && (s || voll.anteil)) {
+        // Fahrzeug (ab 1.15.0): Gesamtkosten mit Tanken/Laden und dem Anteil an den gemeinsamen Autokosten
+        const kachel = (l, w, u, ohne) => `<div class="kpi ${ohne ? "ohne" : ""}"><div class="l">${l}</div><div class="w">${w}</div><div class="s">${u}</div></div>`;
+        const nicht = "nicht mitgerechnet";
+        teile.push(`${this._vollKnoepfe()}<div class="kpis">
+          ${kachel(`Gesamtkosten ${esc(per.text)}`, eur(voll.gesamt), `${voll.anzahl} eigene Posten`)}
+          ${kachel("Ø pro Monat", eur(voll.oe_monat), `${voll.n} ${voll.n === 1 ? "Monat" : "Monate"}`)}
+          ${kachel("Ø pro Jahr", eur(voll.oe_jahr, 0), "hochgerechnet")}
+          ${voll.eur_km ? kachel("Kosten je km", `${zahlF(voll.eur_km, 2)}${NB}€`, `${zahlF(voll.km)} km laut Fahrtenbuch`) : ""}
+          ${kachel("Eigene Kosten", eur(voll.eigen), voll.erstattungen ? `${eur(voll.erstattungen)} erstattet` : "ohne Tanken & Laden")}
+          ${kachel(g.fahrtenbuch === "e" ? "Laden" : g.fahrtenbuch === "v" ? "Tanken" : "Tanken & Laden", eur(voll.energie), voll.vk.energie ? "mitgerechnet" : nicht, !voll.vk.energie)}
+          ${voll.anteil ? kachel("Anteil Allgemein", eur(voll.anteil), voll.vk.allgemein ? this._teilerText(voll.teiler) : nicht, !voll.vk.allgemein) : ""}
+          ${g.finanzierung ? kachel("Bezahlung", esc({ leasing: "Leasing", laeuft: "Finanzierung" }[g.finanzierung] || "bezahlt"), esc({ leasing: "Raten laufen", laeuft: "Raten laufen", abbezahlt: "wurde finanziert" }[g.finanzierung] || "keine Raten")) : ""}
+        </div>
+        <div class="chart" data-chart="g:${esc(g.id)}"></div>`);
+        const leg = reihe.filter(([k]) => voll.vk.energie || !this._energie(k)).map(([k]) => `<span><i style="background:${farbe(k)}"></i>${esc(this._kat(k).name)}</span>`);
+        if (voll.anteil && voll.vk.allgemein) leg.push(`<span><i style="background:${this._anteilFarbe()}"></i>Anteil Allgemeinkosten</span>`);
+        if (leg.length > 1) teile.push(`<div class="leg">${leg.join("")}</div>`);
+      } else if (s) {
         teile.push(`<div class="kpis">
           <div class="kpi"><div class="l">Summe ${esc(per.text)}</div><div class="w">${eur(s.summe)}</div><div class="s">${s.anzahl} Posten${s.erstattungen ? ` · ${eur(s.erstattungen)} erstattet` : ""}</div></div>
           <div class="kpi"><div class="l">Ø pro Monat</div><div class="w">${eur(s.oe_monat)}</div><div class="s">${s.monate_n} ${s.monate_n === 1 ? "Monat" : "Monate"}</div></div>
@@ -3726,10 +3913,11 @@
         teile.push(reihe.map(([k, v]) => {
           const auf = this._offen.has(`k:${g.id}:${k}`) || !!this._suche;
           const liste = mitBetrag.filter((p) => p.kategorie === k);
-          return `<div class="kat ${auf ? "auf" : ""}" data-anker="k:${esc(g.id)}:${esc(k)}">
+          const ohne = voll && !voll.vk.energie && this._energie(k);
+          return `<div class="kat ${auf ? "auf" : ""} ${ohne ? "ohne" : ""}" data-anker="k:${esc(g.id)}:${esc(k)}">
             <div class="katzeile" data-aktion="auf|k:${esc(g.id)}:${esc(k)}" role="button" aria-expanded="${auf ? "true" : "false"}">
               <ha-icon icon="${esc(this._kat(k).icon)}" style="color:${farbe(k)}"></ha-icon>
-              <span class="n">${esc(this._kat(k).name)} <span class="klein">(${liste.length})</span></span>
+              <span class="n">${esc(this._kat(k).name)} <span class="klein">(${liste.length}${ohne ? ", nicht mitgerechnet" : ""})</span></span>
               <span class="b">${eur(v)}</span>
               <ha-icon class="pfeil" icon="mdi:chevron-down"></ha-icon>
               <div class="balken"><div style="width:${Math.max(2, (Math.abs(v) / max) * 100).toFixed(1)}%;background:${farbe(k)}"></div></div>
@@ -3739,6 +3927,10 @@
         }).join(""));
       } else if (!posten.length) {
         teile.push(`<div class="leer">${this._suche ? "Nichts gefunden." : `Keine Ausgaben ${esc(per.jahr === "alle" ? "" : `in ${per.jahr}`)}.`}</div>`);
+      }
+      if (voll && !this._suche) {
+        teile.push(this._anteilHtml(g, voll, max));
+        teile.push(this._bereicheHtml(g, posten, kats));
       }
       teile.push(this._chronikHtml(g, posten));
       if (this._form?.art === "eintrag" && this._form.inGruppe === g.id && !this._form.key) teile.push(this._eintragFormHtml());
@@ -3756,7 +3948,14 @@
     }
 
     _gruppeText(g, s, reihe, per) {
-      if (!s) return `${g.name} ${per.text}: keine Ausgaben`;
+      const v = this._voll(g);
+      if (!s && !v?.anteil) return `${g.name} ${per.text}: keine Ausgaben`;
+      if (v) {
+        const fin = this._d.finanzierung?.[g.finanzierung];
+        return [`${g.name} ${per.text}: Gesamtkosten ${this._vollText(v)}`, ...(fin ? [`Bezahlung: ${fin}`] : []),
+          ...reihe.map(([k, b]) => `– ${this._kat(k).name}: ${eur(b)}`),
+          ...this._anteilTeile().map((t) => `– Anteil „${t.name}“ (${this._teilerText(v.teiler)}): ${eur(t.summe)}`)].join("\n");
+      }
       return [`${g.name} ${per.text}: ${eur(s.summe)} (Ø ${eur(s.oe_monat)} pro Monat, ${s.anzahl} Posten${s.eur_km ? `, ${zahlF(s.eur_km, 2)} €/km bei ${zahlF(s.km)} km` : ""})`,
         ...reihe.map(([k, v]) => `– ${this._kat(k).name}: ${eur(v)}`)].join("\n");
     }
@@ -4170,11 +4369,13 @@
           <label><span>Art</span><select data-f="art" data-neu="1">${Object.entries({ fahrzeug: "Fahrzeug", haus: "Haus & Wohnen", sonstiges: "Sonstiges", person: "Person" }).map(([k, t]) => `<option value="${k}" ${w.art === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
           <label><span>Symbol (mdi:…)</span><input type="text" data-f="icon" value="${esc(w.icon || "")}" placeholder="mdi:car"></label>
           ${w.art === "fahrzeug" && fb.da ? `<label><span>Fahrzeug im Fahrtenbuch</span><select data-f="fahrtenbuch"><option value="">keins</option><option value="v" ${w.fahrtenbuch === "v" ? "selected" : ""}>${esc(fbNamen.v || "Verbrenner")} (Tankungen)</option><option value="e" ${w.fahrtenbuch === "e" ? "selected" : ""}>${esc(fbNamen.e || "E-Auto")} (Laden)</option></select></label>` : ""}
+          ${w.art === "fahrzeug" && !w.aufteilen ? `<label><span>Bezahlung</span><select data-f="finanzierung"><option value="">keine Angabe</option>${Object.entries(this._d?.finanzierung || {}).map(([k, t]) => `<option value="${k}" ${w.finanzierung === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>` : ""}
           <label class="breit"><span>Stichwörter (Komma) – z. B. Kennzeichen, Vertragsnummer; Posten mit diesem Text gehören hierher</span><input type="text" data-f="stichwoerter" value="${esc(w.stichwoerter || "")}"></label>
           ${this._kontoFeldHtml(w)}
           <label class="breit"><span>Notiz (Claude sieht sie bei der Zuordnung)</span><input type="text" data-f="notiz" maxlength="300" value="${esc(w.notiz || "")}"></label>
         </div>
         ${w.art === "person" ? this._personFormHtml(w) : ""}
+        ${["fahrzeug", "sonstiges"].includes(w.art) && !(w.art === "fahrzeug" && w.fahrtenbuch) ? `<label class="haken"><input type="checkbox" data-f="aufteilen" data-neu="1" ${w.aufteilen ? "checked" : ""}>Gemeinsame Autokosten: zu gleichen Teilen bei den Fahrzeugen mitzählen (z. B. Maut, Parken, Automobilclub)</label>` : ""}
         ${neu ? "" : `<label class="haken"><input type="checkbox" data-f="aus" ${w.aus ? "checked" : ""}>Ausblenden (z. B. verkauftes Auto) – bleibt gespeichert</label>`}
         <div class="knoepfe"><button class="k haupt" data-aktion="gruppeSpeichern"><ha-icon icon="mdi:content-save-outline"></ha-icon>Speichern</button>
           ${neu ? "" : `<button class="k rot" data-aktion="gruppeLoeschen">${this._bestaetigen === `g:${this._form.key}` ? "Wirklich löschen? Zuordnungen gehen mit" : `<ha-icon icon="mdi:delete-outline"></ha-icon>Löschen`}</button>`}
@@ -4463,6 +4664,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Gesamtkosten je Fahrzeug (neu in 1.15):</b> Bei jedem Auto stehen die Gesamtkosten – eigene Kosten, Tanken bzw. Laden und der Anteil an den gemeinsamen Autokosten (Maut, Parken, Automobilclub …), aufgeteilt zu gleichen Teilen. Die Knöpfe „Tanken & Laden“ und „Anteil Allgemeinkosten“ rechnen beides mit oder nicht. Welche Gruppen aufgeteilt werden, legst du mit „Gruppe bearbeiten“ fest (Haken „Gemeinsame Autokosten“); die Posten bleiben in ihrer Gruppe und zählen in der Summe oben nur einmal. Unter „Ohne eigene Kosten“ stehen die Bereiche, in denen noch etwas kommen kann (TÜV, Werkstatt, Leasing-Rückgabe …). „Bezahlung“ in „Gruppe bearbeiten“ sagt, ob das Auto geleast, finanziert oder komplett bezahlt ist. Der Wertverlust eines eigenen Autos ist keine Ausgabe und fehlt deshalb – beim Leasing steckt er in der Rate.",
         "<b>Fragen an Claude als orange Zahl (neu in 1.14):</b> Hast du über „Claude fragen“ etwas gefragt, steht eine orange Zahl mit Sprechblase am Posten, an seiner Gruppe und an „Gruppen“ bzw. „Kategorien“ (wo du gefragt hast) – genauso links im Menü und oben am Tab. Sie zählt vom Absenden, bis du die Antwort gesehen hast (Posten aufklappen). Grau ist sie, wenn „Fragen an Claude“ im Balken über der Karte nicht mitzählt.",
         "<b>Zuletzt aktualisiert (neu in 1.13):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
         "<b>Im peBs Assistenten korrigieren</b> (neu in 1.12): Dort steht unter jedem Dokument „Verarbeitet und weitergeleitet an“. „Zählt nicht zu den Kosten“ nimmt einen Beleg heraus, „Andere Gruppe“ ordnet ihn um; Belege ohne Gruppe lassen sich dort aufnehmen. Rückgängig geht an derselben Stelle.",
@@ -4505,11 +4707,13 @@
       }
       for (const el of this.shadowRoot.querySelectorAll('.chart[data-chart^="g:"]')) {
         const gid = el.dataset.chart.slice(2);
-        const r = this._monatsreihe(gid, this._verteilt);
+        const voll = (d.statistik?.aufteilung?.fahrzeuge || []).includes(gid);
+        const r = voll ? this._vollReihe(gid, this._verteilt) : this._monatsreihe(gid, this._verteilt);
         const farbe = this._katFarben(gid);
         const kats = [...new Set(monate.flatMap((m) => Object.keys(r[m] || {})))];
         const reihe = (d.kategorien || []).map((k) => k.id).filter((k) => kats.includes(k));
         const reihen = reihe.map((k) => ({ name: this._kat(k).name, farbe: farbe(k), werte: monate.map((m) => (r[m] || {})[k] || 0) }));
+        if (kats.includes("_anteil")) reihen.push({ name: "Anteil Allgemeinkosten", farbe: this._anteilFarbe(), werte: monate.map((m) => (r[m] || {})._anteil || 0) });
         el.innerHTML = saeulen({ breite: breite(el), hoehe: 170, labels, tipLabels, reihen, titel: `Ausgaben je Monat – ${this._gruppe(gid)?.name || ""}` });
       }
     }
@@ -4522,6 +4726,17 @@
 
     _a_ansicht(a) {
       this._ansicht = a;
+      this._darstellen();
+    }
+
+    async _a_vollkosten(k, _x, knopf) {
+      return this._speichern(knopf, "einstellungen", { vollkosten: { [k]: !this._vk()[k] } });
+    }
+
+    _a_zuGruppe(gid) {
+      this._offen.add(`g:${gid}`);
+      this._scrollZu = `g:${gid}`;
+      this._scrollOben = false;
       this._darstellen();
     }
 
@@ -4653,6 +4868,7 @@
       const pk = this._personKategorien(true).map((k) => k.id);
       this._form = { art: "gruppe", key: gid || "", ort: ort || (gid ? "gruppe" : "einst"), werte: g ? { name: g.name, art: g.art, icon: g.icon, fahrtenbuch: g.fahrtenbuch || "",
         stichwoerter: (g.stichwoerter || []).join(", "), konto: [...(g.konto || [])], konto_suche: "", notiz: g.notiz || "", aus: !!g.aus,
+        finanzierung: g.finanzierung || "", aufteilen: !!g.aufteilen,
         person: g.person || g.name, konten_auto: g.konten_auto !== false, konten: [...(g.konten_auto === false ? g.konten || [] : g.konten_aktiv || [])],
         konto_kategorien: Array.isArray(g.konto_kategorien) ? [...g.konto_kategorien] : pk }
         : { name: "", art: "fahrzeug", icon: "", fahrtenbuch: "", stichwoerter: "", konto: [], konto_suche: "", notiz: "", person: "", konten_auto: true, konten: [], konto_kategorien: pk } };
@@ -4825,7 +5041,8 @@
         else return this._sp.speichern(knopf, async () => `„${rest}“ ist noch nicht übernommen – bitte einen Vorschlag antippen oder das Suchfeld leeren.`);
       }
       const daten = { name: (w.name || "").trim(), art: w.art || "sonstiges", icon: (w.icon || "").trim(), fahrtenbuch: w.art === "fahrzeug" ? w.fahrtenbuch || "" : "",
-        stichwoerter: w.stichwoerter || "", konto: Array.isArray(w.konto) ? [...w.konto] : String(w.konto || ""), notiz: w.notiz || "", aus: !!w.aus };
+        stichwoerter: w.stichwoerter || "", konto: Array.isArray(w.konto) ? [...w.konto] : String(w.konto || ""), notiz: w.notiz || "", aus: !!w.aus,
+        finanzierung: w.art === "fahrzeug" ? w.finanzierung || "" : "", aufteilen: ["fahrzeug", "sonstiges"].includes(w.art) && !!w.aufteilen };
       if (w.art === "person") {
         // Person (ab 1.3.0): Name im Haushalt, Konten (automatisch oder gewählt), Kategorien aus den Konten (alle = null)
         const alle = this._personKategorien(true).map((k) => k.id);

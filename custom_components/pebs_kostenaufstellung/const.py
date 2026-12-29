@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_kostenaufstellung"
 NAME = "peBs Kostenaufstellung"
-VERSION = "1.14.2"
+VERSION = "1.15.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kostenaufstellung"
 
 SPEICHER_VERSION = 1
@@ -194,6 +194,18 @@ KATEGORIEN: list[dict[str, Any]] = [
     # Stichwörter: Lebensmittel-Buchungen gelten meist allen, für eine Person zählt nur, was der Kassenzettel sagt
     {"id": "lebensmittel", "name": "Lebensmittel & Getränke", "icon": "mdi:basket-outline", "arten": ["person"],
      "konto": [], "woerter": []},
+    # ab 1.15.0 – was bei einem Auto sonst noch anfallen kann. Fast ohne Stichwörter: von Hand oder durch Claude, damit
+    # die Erkennung für Haus und Personen bleibt, wie sie war
+    {"id": "zulassung", "name": "Zulassung & Kennzeichen", "icon": "mdi:card-text-outline", "arten": ["fahrzeug"],
+     "konto": [], "woerter": ["kfz-zulassung", "zulassungsstelle", "wunschkennzeichen"]},
+    {"id": "anschaffung", "name": "Kauf & Anzahlung", "icon": "mdi:car-key", "arten": ["fahrzeug"], "konto": [],
+     "woerter": []},
+    {"id": "rueckgabe", "name": "Leasing-Rückgabe & Mehr-km", "icon": "mdi:car-arrow-left", "arten": ["fahrzeug"],
+     "konto": [], "woerter": []},
+    {"id": "wallbox", "name": "Wallbox & Ladezubehör", "icon": "mdi:ev-plug-type2", "arten": ["fahrzeug"],
+     "konto": [], "woerter": []},
+    {"id": "autodienste", "name": "Apps & Online-Dienste", "icon": "mdi:cellphone-link", "arten": ["fahrzeug"],
+     "konto": [], "woerter": []},
     {"id": "sonstiges", "name": "Sonstiges", "icon": "mdi:dots-horizontal-circle-outline",
      "arten": ["fahrzeug", "haus", "sonstiges", "person"], "konto": [], "woerter": []},
 ]
@@ -220,7 +232,8 @@ KENNZEICHEN_KATEGORIEN = ("versicherung", "kfz_steuer", "leasing", "tuev", "werk
                           "bussgeld")
 # Kategorien ohne „Standard“ (Verträge gehören zu genau einem Fahrzeug; Tanken und Laden regelt das Fahrtenbuch;
 # Anwaltskosten sind zu selten und zu verschieden; bei Personen entscheiden Beleg und Konto)
-STANDARD_NICHT = ("leasing", "kfz_steuer", "versicherung", "benzin", "laden", "anwalt") + PERSON_KATEGORIEN
+STANDARD_NICHT = ("leasing", "kfz_steuer", "versicherung", "benzin", "laden", "anwalt", "zulassung", "anschaffung",
+                  "rueckgabe", "wallbox", "autodienste") + PERSON_KATEGORIEN
 # Beleg und Buchung derselben Zahlung, die der Assistent nicht verbunden hat: gleicher Betrag, so viele Tage Abstand
 PAAR_TAGE = 14
 # Artikel vom Kassenzettel (peBs Einkäufe, ab 1.7.0): Kategorie dort → Kategorie hier (für Personen). Zuerst zählt die
@@ -238,6 +251,37 @@ EINKAUF_REST = 0.05
 
 # Kategorien, die das Fahrtenbuch selbst zählt (seit es Daten hat): Buchungen dazu zählen dann nicht noch einmal
 FAHRTENBUCH_KATEGORIEN = ("benzin", "laden")
+
+# Gesamtkosten je Fahrzeug (ab 1.15.0): Kategorien für Energie (abschaltbar), wie das Fahrzeug bezahlt wird und welche
+# Bereiche die Karte auch ohne Kosten nennt. nur: e/v = nur dieses Fahrzeug im Fahrtenbuch, leasing = nur bei Leasing
+ENERGIE_KATEGORIEN = ("benzin", "laden")
+FINANZIERUNG = {
+    "leasing": "Leasingfahrzeug",
+    "laeuft": "wird finanziert",
+    "abbezahlt": "komplett bezahlt (wurde finanziert)",
+    "bezahlt": "komplett bezahlt",
+}
+BEREICHE: dict[str, dict[str, str]] = {
+    "benzin": {"text": "Tankungen aus dem Fahrtenbuch", "nur": "v"},
+    "laden": {"text": "Ladekosten aus dem Fahrtenbuch", "nur": "e"},
+    "leasing": {"text": "Monatsraten"},
+    "kfz_steuer": {"text": "einmal im Jahr vom Hauptzollamt"},
+    "versicherung": {"text": "Haftpflicht, Kasko"},
+    "reifen": {"text": "neue Reifen, Radwechsel, Einlagerung"},
+    "tuev": {"text": "Haupt- und Abgasuntersuchung, meist alle 2 Jahre"},
+    "werkstatt": {"text": "Inspektion, Reparaturen, Verschleißteile"},
+    "pflege": {"text": "Waschanlage, Aufbereitung"},
+    "parken": {"text": "Parkhaus, Maut, Vignette"},
+    "zubehoer": {"text": "Ersatzteile, Wischer, Batterie, Matten"},
+    "schaden": {"text": "Unfall, Steinschlag, Selbstbeteiligung"},
+    "bussgeld": {"text": "Verwarnungen, Strafzettel"},
+    "club": {"text": "Automobilclub, Pannenhilfe"},
+    "zulassung": {"text": "An- und Ummelden, Schilder"},
+    "anschaffung": {"text": "Kaufpreis, Anzahlung, Überführung"},
+    "rueckgabe": {"text": "Mehrkilometer und Schäden am Vertragsende", "nur": "leasing"},
+    "wallbox": {"text": "Kauf und Einbau, Kabel, Ladekarten-Grundgebühr", "nur": "e"},
+    "autodienste": {"text": "kostenpflichtige Hersteller-Apps, Navi-Karten"},
+}
 
 # Farben (Reihenfolge fest – validierte Kategorienfarben, hell und dunkel; Gruppen und Kategorien bekommen ihren Platz
 # nach ihrer Reihenfolge, nie zyklisch: ab dem 8. Eintrag „Übrige“ in Grau)

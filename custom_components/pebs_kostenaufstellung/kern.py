@@ -20,8 +20,11 @@ from . import logik, quellen
 from .const import (
     ARTEN,
     ASSISTENT_SIGNAL,
+    BEREICHE,
     EINKAEUFE_SIGNAL,
+    ENERGIE_KATEGORIEN,
     FAHRTENBUCH_SIGNAL,
+    FINANZIERUNG,
     INTERVALL_MIN,
     KARTE_TYP,
     KATEGORIEN,
@@ -277,7 +280,11 @@ class Kern:
             # aus_konto (ab 1.7.0): kann aus einer Buchung kommen (Kategorie im Konto oder Stichwörter)
             "kategorien": [{k: x[k] for k in ("id", "name", "icon", "arten")} | {"jaehrlich": bool(x.get("jaehrlich")),
                            "standard": x["id"] not in STANDARD_NICHT,
-                           "aus_konto": bool(x["konto"] or x.get("konto_haupt") or x["woerter"])} for x in KATEGORIEN],
+                           "aus_konto": bool(x["konto"] or x.get("konto_haupt") or x["woerter"]),
+                           # ab 1.15.0: Energie (abschaltbar) und Bereiche, die bei Fahrzeugen auch ohne Kosten stehen
+                           **({"energie": True} if x["id"] in ENERGIE_KATEGORIEN else {}),
+                           **({"bereich": BEREICHE[x["id"]]} if x["id"] in BEREICHE else {})} for x in KATEGORIEN],
+            "finanzierung": FINANZIERUNG,
             "posten": [{**{k: p.get(k) for k in felder if p.get(k) not in (None, "", [], {})},
                         # ab 1.11.0: Bezüge für „Dazu in anderen Integrationen“ (peBs-Verbund)
                         **({"bezuege": b} if (b := logik.verbund_bezuege(p)) else {})} for p in sichtbar],
@@ -405,6 +412,11 @@ class Kern:
             await self._nach_aenderung()
             return {"ok": True, "text": "Notiz gespeichert." if text else "Notiz entfernt."}
         if name == "einstellungen":
+            if isinstance(d.get("vollkosten"), dict):  # ab 1.15.0, ändert nur die Ansicht der Karte
+                logik.vollkosten_setzen(self.sp, d["vollkosten"])
+                self._speichern()
+                async_dispatcher_send(self.hass, SIGNAL_NEU)
+                return {"ok": True, "einstellungen": self.sp["einstellungen"], "text": "Gespeichert."}
             if isinstance(d.get("standard"), dict):
                 text = "".join(logik.standard_setzen(self.sp, str(k), str(g or "")) for k, g in d["standard"].items())
                 await self._nach_aenderung()

@@ -84,6 +84,14 @@
   Kassenzettel, Tankbeleg) – am Eintrag bei einer Zahlung, sonst je Zeile der Details (`_detail(…, mit_dok=True)`);
   Einträge mit mehreren Zahlungen haben `paperless_id: None`. Angezeigt im Assistenten (ab 1.52.0), ohne Datei dort
   „Beleg suchen“ (ab 1.53.0).
+- Ab 1.15.0 Gesamtkosten je Fahrzeug: Gruppen-Felder `aufteilen` (Art fahrzeug ohne Fahrtenbuch oder sonstiges) und
+  `finanzierung` (`const.FINANZIERUNG`). `auswerten` liefert `aufteilung` (`gruppen`, `fahrzeuge`) und `anteil` = der
+  Anteil EINES Fahrzeugs (gleiche Form wie eine Gruppe, Schlüssel „Gruppe|Kategorie“); Gruppen und `gesamt` bleiben
+  unverändert, damit nichts doppelt zählt. Zusammengerechnet wird in der Karte: `_voll(g)` (Summen, €/km), `_vollReihe`
+  (Diagramm, Schlüssel `_anteil`), `_vergleichHtml`, `_anteilHtml`, `_bereicheHtml` (`const.BEREICHE`, Feld `bereich` der
+  Kategorie; `nur` = e/v/leasing). Knöpfe: `einstellungen.vollkosten` (`energie`, `allgemein`), Dienst `einstellungen`.
+  Eine Karte mit `arten: [fahrzeug]` zeigt auch aufgeteilte Gruppen „Sonstiges“. Sensor: `gesamt` je Fahrzeug
+  (immer mit beidem), `eur_km` dort weiter ohne Anteil. Neue Kategorien zulassung, anschaffung, rueckgabe, wallbox, autodienste.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

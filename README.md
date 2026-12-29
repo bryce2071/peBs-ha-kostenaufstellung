@@ -175,6 +175,17 @@ ansicht: gruppen           # optional: gruppen oder kategorien
 - Sprung aus anderen Karten: `window.pebsKosten.oeffnen(hass, { dokument | key | gruppe })` bzw.
   `?pebs_kosten=<Posten>` / `?pebs_kosten_gruppe=<Gruppe>`
 
+## Gesamtkosten je Fahrzeug (ab 1.15.0)
+
+- Jedes Fahrzeug zeigt seine Gesamtkosten: eigene Posten, Tanken bzw. Laden und den Anteil an den gemeinsamen Autokosten.
+  Die Knöpfe „Tanken & Laden“ und „Anteil Allgemeinkosten“ rechnen beides mit oder nicht (gespeichert, für alle Geräte).
+- Gemeinsame Autokosten: Gruppe der Art „Fahrzeug“ (ohne Fahrtenbuch) oder „Sonstiges“ mit dem Haken „Gemeinsame
+  Autokosten“, z. B. Maut, Parken, Automobilclub. Sie zählen zu gleichen Teilen bei allen eingeblendeten Fahrzeugen mit;
+  die Posten bleiben in ihrer Gruppe, und in der Summe aller Gruppen zählt jeder Posten einmal.
+- „Bezahlung“ in „Gruppe bearbeiten“: Leasingfahrzeug, wird finanziert, komplett bezahlt (wurde finanziert), komplett bezahlt.
+- „Ohne eigene Kosten“ nennt die Bereiche, in denen im gewählten Zeitraum nichts angefallen ist (TÜV, Werkstatt, …).
+- Wertverlust ist keine Ausgabe und nicht enthalten.
+
 ## Dienste
 
 | Dienst | Zweck |

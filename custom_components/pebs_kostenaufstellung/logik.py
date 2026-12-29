@@ -30,15 +30,16 @@ from typing import Any
 
 from .const import (
     ALLGEMEIN,
-    ART_PERSON,
     ARTEN,
+    ART_PERSON,
     BEOBACHTEN,
     BEOBACHTEN_KONTO,
     EINKAUF_KATEGORIEN,
     EINKAUF_REST,
     FAHRTENBUCH_KATEGORIEN,
-    KATEGORIE_SONSTIGES,
+    FINANZIERUNG,
     KATEGORIEN,
+    KATEGORIE_SONSTIGES,
     KENNZEICHEN_KATEGORIEN,
     KONTO_ALLGEMEIN,
     KONTO_ART,
@@ -369,7 +370,8 @@ def ab_standard(heute: date) -> str:
 
 def speicher_leer(heute: date) -> dict[str, Any]:
     return {"version": 1, "gruppen": [], "gestartet": False, "zuordnungen": {}, "regeln": [], "eintraege": [],
-            "notizen": {}, "einstellungen": {"ab": ab_standard(heute), "standard": {}}}
+            "notizen": {}, "einstellungen": {"ab": ab_standard(heute), "standard": {},
+                                             "vollkosten": {"energie": True, "allgemein": True}}}
 
 
 def gruppen_start(namen: dict[str, str] | None) -> list[dict[str, Any]]:
@@ -401,6 +403,10 @@ def gruppe_neu(roh: dict[str, Any], vorhanden: set[str]) -> dict[str, Any]:
          "fahrtenbuch": roh.get("fahrtenbuch") if roh.get("fahrtenbuch") in ("e", "v") and art == "fahrzeug" else "",
          "stichwoerter": woerter_liste(roh.get("stichwoerter")), "konto": konto_liste(roh.get("konto")),
          "notiz": txt(roh.get("notiz"), 300), "aus": bool(roh.get("aus"))}
+    if art == "fahrzeug" and roh.get("finanzierung") in FINANZIERUNG:
+        g["finanzierung"] = roh["finanzierung"]
+    if art in ("fahrzeug", "sonstiges") and not g["fahrtenbuch"] and wahr(roh.get("aufteilen")):
+        g["aufteilen"] = True  # ab 1.15.0: gemeinsame Autokosten, zählen zu gleichen Teilen bei den Fahrzeugen mit
     if art == ART_PERSON:
         # Person im Haushalt (Name wie in Home Assistant), ihre Konten (automatisch: Konten nur mit ihrem Namen) und
         # welche Kategorien von dort zählen (None = alle für Personen)
@@ -479,7 +485,16 @@ def speicher_sauber(roh: Any, heute: date) -> dict[str, Any]:
     sp["einstellungen"]["ab"] = datum_iso(e.get("ab")) or sp["einstellungen"]["ab"]
     sp["einstellungen"]["standard"] = {k: str(g) for k, g in (e.get("standard") or {}).items()
                                        if k in KAT and k not in STANDARD_NICHT and str(g) in ids}
+    vollkosten_setzen(sp, e.get("vollkosten"))
     return sp
+
+
+def vollkosten_setzen(sp: dict[str, Any], d: Any) -> None:
+    """Was in den Gesamtkosten je Fahrzeug mitzählt: energie (Tanken, Laden), allgemein (Anteil gemeinsamer Kosten)."""
+    ziel = sp["einstellungen"].setdefault("vollkosten", {"energie": True, "allgemein": True})
+    for k in ("energie", "allgemein"):
+        if isinstance(d, dict) and d.get(k) is not None:
+            ziel[k] = wahr(d[k], True)
 
 
 def gruppe_aendern(sp: dict[str, Any], d: dict[str, Any]) -> dict[str, Any]:
@@ -1639,6 +1654,14 @@ def auswerten(posten: list[dict[str, Any]], gruppen: list[dict[str, Any]], fahrt
         erg["gruppen"][g["id"]]["chronik"] = sum(1 for p in posten if p.get("status") == "zugeordnet" and
                                                   p["gruppe"] == g["id"] and p.get("betrag") is None)
     erg["gesamt"] = statistik(gezaehlt, "gruppe")
+    # ab 1.15.0: gemeinsame Autokosten – der Anteil EINES Fahrzeugs (zu gleichen Teilen), Schlüssel „Gruppe|Kategorie“.
+    # Die Gruppen selbst und „gesamt“ bleiben, wie sie sind; erst die Karte rechnet den Anteil je Fahrzeug dazu
+    teilen = [g["id"] for g in gruppen if g.get("aufteilen")]
+    ziele = [g["id"] for g in gruppen if g["art"] == "fahrzeug" and not g.get("aufteilen")]
+    erg["aufteilung"] = {"gruppen": teilen, "fahrzeuge": ziele}
+    if teilen and ziele:
+        erg["anteil"] = statistik([{**p, "betrag": p["betrag"] / len(ziele), "teil": f"{p['gruppe']}|{p['kategorie']}"}
+                                   for p in gezaehlt if p["gruppe"] in teilen], "teil")
     return erg
 
 

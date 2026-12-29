@@ -285,3 +285,38 @@ def test_ab_datum_und_kaputte_daten():
     q["dokumente"].append({"id": "dx", "titel": None})
     assert "konto:kaputt" not in _rechnen(sp, q)
     assert logik.speicher_sauber({"gruppen": [{"id": "!!"}], "regeln": "x"}, HEUTE)["gruppen"] == []
+
+
+def test_gesamtkosten_je_fahrzeug_mit_gemeinsamen_autokosten():
+    """Ab 1.15.0: gemeinsame Gruppen zählen zu gleichen Teilen bei jedem Fahrzeug mit, in der Summe nur einmal."""
+    sp = _speicher()
+    vorher = logik.auswerten([], sp["gruppen"], None, HEUTE, "2026-01-01")
+    assert "anteil" not in vorher and len(vorher["aufteilung"]["fahrzeuge"]) == 2
+    r = logik.gruppe_aendern(sp, {"name": "Autos gemeinsam", "art": "fahrzeug", "aufteilen": True})
+    gid = r["gruppe"]["id"]
+    assert logik.eintrag_aendern(sp, {"datum": "2026-12-01", "gruppe": gid, "kategorie": "parken", "betrag": 30.0,
+                                      "was": "Maut"}, HEUTE)["ok"]
+    posten = logik.posten_bauen(quellen_beispiel(), sp, HEUTE)
+    logik.zuordnen(posten, sp, "2026-11-20")
+    s = logik.auswerten(posten, sp["gruppen"], None, HEUTE, "2026-01-01")
+    assert s["aufteilung"]["gruppen"] == [gid] and gid not in s["aufteilung"]["fahrzeuge"]
+    j = s["anteil"]["jahre"]["2026"]
+    assert j["summe"] == 15.0 and j["kategorien"] == {f"{gid}|parken": 15.0}
+    assert s["anteil"]["monate"]["2026-12"] == {f"{gid}|parken": 15.0}
+    assert s["gruppen"][gid]["jahre"]["2026"]["summe"] == 30.0
+    assert s["gesamt"]["jahre"]["2026"]["summe"] == round(sum(
+        x["jahre"]["2026"]["summe"] for x in s["gruppen"].values() if x["jahre"].get("2026")), 2)
+
+
+def test_bezahlung_und_schalter_bleiben_gespeichert():
+    sp = _speicher()
+    auto = _gid(sp, "Benziner")
+    assert logik.gruppe_aendern(sp, {"id": auto, "finanzierung": "abbezahlt", "aufteilen": True})["ok"]
+    g = next(x for x in sp["gruppen"] if x["id"] == auto)
+    assert g["finanzierung"] == "abbezahlt" and "aufteilen" not in g  # ein Auto im Fahrtenbuch wird nie aufgeteilt
+    logik.vollkosten_setzen(sp, {"energie": False})
+    neu = logik.speicher_sauber(sp, HEUTE)
+    assert neu["einstellungen"]["vollkosten"] == {"energie": False, "allgemein": True}
+    assert next(x for x in neu["gruppen"] if x["id"] == auto)["finanzierung"] == "abbezahlt"
+    logik.gruppe_aendern(sp, {"id": auto, "finanzierung": ""})
+    assert "finanzierung" not in next(x for x in sp["gruppen"] if x["id"] == auto)

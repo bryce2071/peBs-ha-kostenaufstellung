@@ -176,6 +176,14 @@
         "loeschen": {
           "name": "Löschen",
           "description": "Gruppe löschen"
+        },
+        "aufteilen": {
+          "name": "Auf die Fahrzeuge aufteilen",
+          "description": "Gemeinsame Autokosten (Maut, Parken, Club) – zählen zu gleichen Teilen bei jedem Fahrzeug mit"
+        },
+        "finanzierung": {
+          "name": "Bezahlung",
+          "description": "Bei Art fahrzeug: leasing, laeuft (Finanzierung läuft), abbezahlt (wurde finanziert) oder bezahlt"
         }
       }
     },
@@ -218,6 +226,10 @@
         "standard": {
           "name": "Standard je Kategorie",
           "description": "Kategorie → Gruppe (leer = selbst entscheiden), z. B. parken: g_kombi"
+        },
+        "vollkosten": {
+          "name": "Gesamtkosten je Fahrzeug",
+          "description": "energie und allgemein: true oder false – ob Tanken/Laden und der Anteil gemeinsamer Autokosten mitzählen"
         }
       }
     },

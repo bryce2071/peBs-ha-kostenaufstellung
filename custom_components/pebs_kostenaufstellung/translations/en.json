@@ -176,6 +176,14 @@
         "loeschen": {
           "name": "Delete",
           "description": "Delete group"
+        },
+        "aufteilen": {
+          "name": "Split across vehicles",
+          "description": "Shared car costs (tolls, parking, club) – counted in equal parts for every vehicle"
+        },
+        "finanzierung": {
+          "name": "Payment",
+          "description": "For vehicles: leasing, laeuft (being financed), abbezahlt (was financed, paid off) or bezahlt (paid)"
         }
       }
     },
@@ -218,6 +226,10 @@
         "standard": {
           "name": "Default per category",
           "description": "Category → group (empty = decide yourself), e.g. parken: g_kombi"
+        },
+        "vollkosten": {
+          "name": "Total cost per vehicle",
+          "description": "energie and allgemein: true or false – whether fuel/charging and the share of common car costs count"
         }
       }
     },

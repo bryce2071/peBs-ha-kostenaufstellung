@@ -134,6 +134,17 @@ gruppe:
       example: '["arzt", "zahnarzt", "mittagessen"]'
       selector:
         object:
+    aufteilen:
+      selector:
+        boolean:
+    finanzierung:
+      selector:
+        select:
+          options:
+            - leasing
+            - laeuft
+            - abbezahlt
+            - bezahlt
     aus:
       selector:
         boolean:
@@ -175,6 +186,10 @@ einstellungen:
         text:
     standard:
       example: '{"parken": "g_kombi"}'
+      selector:
+        object:
+    vollkosten:
+      example: '{"energie": true, "allgemein": true}'
       selector:
         object:
 
