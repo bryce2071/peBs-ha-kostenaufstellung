@@ -98,6 +98,12 @@
   Wert jetzt; `q["km"]`). `auswerten` liefert je Jahr `km`, `eur_km` = Summe/km (ohne Anteil), `km_geschaetzt`, je Gruppe
   `km_von`/`km_bis`; `km_monate`/`km_kosten` gibt es nicht mehr. Karte: `v.eur_100`, `_ergebnisHtml`, `_tab100`. Sensor:
   `km`, `eur_100km`, `eur_km` jetzt mit Anteil.
+- Ab 1.17.0 Beiträge nach Zeitraum: `zeitraeume_bestimmen` (läuft in `jahresbeitrag_erkennen`; Reihenfolge im Docstring:
+  Buchungstext, Abstand der Zahlungen je Vertrag, Beleg, sonst Jahresbeitrag ab dem Monat der Zahlung `bezahlt`). Je Jahr
+  `kategorien_v`/`summe_v` = was auf die Monate des Jahrs entfällt; damit rechnen Gesamtkosten, Anteil, `eur_km` und
+  Sensor. `summe`/`kategorien` bleiben nach Datum („Ausgaben“, „Je Monat“). Karte: `_imZeitraum` zeigt Beiträge der
+  Fahrzeuge in jedem Jahr, für das sie gelten, `_davon` den Betrag dafür; das Diagramm im Fahrzeug ist immer verteilt.
+  Test: `test_beitraege_nach_zeitraum`.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

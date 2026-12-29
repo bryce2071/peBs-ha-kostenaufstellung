@@ -1024,6 +1024,9 @@ def _zeitraum(roh: Any) -> dict[str, str] | None:
     if not isinstance(roh, dict):
         return None
     von, bis = monat(datum_iso(roh.get("von"))), monat(datum_iso(roh.get("bis")))
+    tag_von, tag_bis = datum_iso(roh.get("von"))[8:], datum_iso(roh.get("bis"))[8:]
+    if von and bis and von < bis and tag_bis <= tag_von and tag_bis != "":
+        bis = monat_plus(bis, -1)  # 28.08. bis 28.08. sind 12 Monate, nicht 13
     if not von or not bis or von > bis or len(monate_zwischen(von, bis)) > 36:
         return None
     return {"von": von, "bis": bis}
@@ -1569,9 +1572,56 @@ def anteile(p: dict[str, Any]) -> list[tuple[str, float]]:
     return [(m, teil) for m in monate]
 
 
+_VON_BIS = re.compile(r"(\d{2})\.(\d{2})\.(\d{4}|\d{2})(?:-|–|bis(?:zum)?)(\d{2})\.(\d{2})\.(\d{4}|\d{2})(?!\d)")
+
+
+def zeitraum_aus_text(text: Any) -> dict[str, str] | None:
+    """„… vom 20.03.2026 bis zum 19.03.2027“ bzw. „01.05.26-30.04.27“ aus dem Verwendungszweck (die Bank bricht
+    Wörter und Daten mit Leerzeichen um) – nur Zeiträume von höchstens 13 Monaten."""
+    m = _VON_BIS.search(re.sub(r"\s+", "", str(text or "")))
+    if not m:
+        return None
+    t1, m1, j1, t2, m2, j2 = m.groups()
+    try:
+        von = date(int(j1) + (2000 if len(j1) == 2 else 0), int(m1), int(t1))
+        bis = date(int(j2) + (2000 if len(j2) == 2 else 0), int(m2), int(t2))
+    except ValueError:
+        return None
+    if not 0 < (bis - von).days <= 397:
+        return None
+    return _zeitraum({"von": von.isoformat(), "bis": bis.isoformat()})
+
+
+def zeitraeume_bestimmen(posten: list[dict[str, Any]]) -> None:
+    """Für welche Monate ein Beitrag gilt (ab 1.17.0, Versicherung, Steuer, Club …), der Reihe nach: Zeitraum im
+    Buchungstext, Abstand der Zahlungen desselben Vertrags (halbjährlich, vierteljährlich …; geht vor den Beleg, weil
+    dessen Zeitraum oft das ganze Jahr nennt), Zeitraum laut Beleg. Sonst entscheidet jahresbeitrag_erkennen."""
+    nach: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for p in posten:
+        if (p.get("status") != "zugeordnet" or p["quelle"] not in ("dok", "konto") or not (p.get("betrag") or 0) > 0
+                or not KAT.get(p.get("kategorie") or "", {}).get("jaehrlich")):
+            continue
+        zr = zeitraum_aus_text(p.get("text"))
+        if zr:
+            p["zeitraum"] = zr
+        elif p.get("vertrag"):
+            nach.setdefault((p["gruppe"], p["vertrag"]), []).append(p)
+    for liste in nach.values():
+        liste.sort(key=lambda x: x.get("bezahlt") or x["datum"])
+        tage = [date.fromisoformat(x.get("bezahlt") or x["datum"]) for x in liste]
+        abstand = [next((n for n in (1, 3, 6, 12) if abs((b - a).days - n * 30.44) <= 12), 0)
+                   for a, b in zip(tage, tage[1:])]
+        for i, p in enumerate(liste):
+            n = (abstand[i] if i < len(abstand) else 0) or (abstand[i - 1] if i else 0)
+            if n:
+                von = monat(tage[i].isoformat())
+                p["zeitraum"] = {"von": von, "bis": monat_plus(von, n - 1)}
+
+
 def jahresbeitrag_erkennen(posten: list[dict[str, Any]]) -> None:
     """Markiert Jahresbeiträge (für „verteilt“): Kategorie mit typischen Jahresbeiträgen und höchstens eine Zahlung
     desselben Vertrags bzw. Empfängers innerhalb von 300 Tagen."""
+    zeitraeume_bestimmen(posten)
     nach: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for p in posten:
         if p.get("status") != "zugeordnet" or p.get("zeitraum") or p["quelle"] == "hand":
@@ -1586,6 +1636,9 @@ def jahresbeitrag_erkennen(posten: list[dict[str, Any]]) -> None:
             nachbarn = [x for j, x in enumerate(liste) if j != i and abs(
                 (date.fromisoformat(x["datum"]) - date.fromisoformat(p["datum"])).days) < 300]
             p["jahr"] = not nachbarn
+            if p["jahr"] and (p.get("betrag") or 0) > 0:  # ab dem Monat der Zahlung, nicht der Rechnung
+                von = monat(p.get("bezahlt") or p["datum"])
+                p["zeitraum"] = {"von": von, "bis": monat_plus(von, 11)}
 
 
 def km_staende(g: dict[str, Any], posten: list[dict[str, Any]], fahrtenbuch: dict[str, Any] | None,
@@ -1688,6 +1741,14 @@ def auswerten(posten: list[dict[str, Any]], gruppen: list[dict[str, Any]], fahrt
                 s["kategorien"][schl] = s["kategorien"].get(schl, 0.0) + p["betrag"]
                 if p["betrag"] < 0:
                     s["erstattungen"] += -p["betrag"]
+        # ab 1.17.0: was auf die Monate des Jahrs entfällt (Beiträge nach ihrem Zeitraum) – für die Gesamtkosten
+        for m, x in aus["monate_verteilt"].items():
+            if not monat(ab) <= m <= jetzt_m:
+                continue
+            for j in (m[:4], "alle"):
+                kv = aus["jahre"].setdefault(j, _leer_stat()).setdefault("kategorien_v", {})
+                for schl, v in x.items():
+                    kv[schl] = kv.get(schl, 0.0) + v
         erster = min((p.get("monat_fest") or monat(p["datum"]) for p in liste), default=None)
         for j, s in aus["jahre"].items():
             if j == "alle":
@@ -1701,12 +1762,14 @@ def auswerten(posten: list[dict[str, Any]], gruppen: list[dict[str, Any]], fahrt
             s["summe"] = r2(s["summe"])
             s["erstattungen"] = r2(s["erstattungen"])
             s["kategorien"] = {k: r2(v) for k, v in sorted(s["kategorien"].items(), key=lambda x: -x[1])}
+            s["summe_v"] = r2(sum((s.get("kategorien_v") or {}).values()))
+            s["kategorien_v"] = {k: r2(v) for k, v in sorted((s.get("kategorien_v") or {}).items(), key=lambda x: -x[1])}
             if staende:
                 bis_tag = min(date.fromisoformat(monatsende(bis)), heute)
                 km, ca = km_zwischen(staende, date.fromisoformat(f"{von}-01"), bis_tag)
                 if km >= KM_MIN:
                     s["km"] = round(km)
-                    s["eur_km"] = round(s["summe"] / km, 4)
+                    s["eur_km"] = round(s["summe_v"] / km, 4)
                     if ca:
                         s["km_geschaetzt"] = True
         for art in ("monate", "monate_verteilt"):

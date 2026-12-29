@@ -58,18 +58,18 @@ class KostenSensor(SensorEntity):
         jahr = str(dt_util.now().year)
         gruppen = []
         aufteilung = kern.statistik.get("aufteilung") or {}
-        anteil = ((kern.statistik.get("anteil") or {}).get("jahre", {}).get(jahr) or {}).get("summe", 0.0)
+        anteil = ((kern.statistik.get("anteil") or {}).get("jahre", {}).get(jahr) or {}).get("summe_v", 0.0)
         for g in kern.sp.get("gruppen") or []:
             if g.get("aus"):
                 continue
             s = ((kern.statistik.get("gruppen") or {}).get(g["id"]) or {}).get("jahre", {}).get(jahr) or {}
             gruppen.append({"name": g["name"], "summe": s.get("summe", 0.0), "oe_monat": s.get("oe_monat", 0.0),
                             # ab 1.15.0: mit dem Anteil an den gemeinsamen Autokosten
-                            **({"gesamt": round(s.get("summe", 0.0) + anteil, 2)}
+                            **({"gesamt": round(s.get("summe_v", 0.0) + anteil, 2)}
                                if g["id"] in (aufteilung.get("fahrzeuge") or []) else {}),
                             # ab 1.16.0: Gesamtkosten geteilt durch die km desselben Zeitraums
-                            **({"km": s["km"], "eur_100km": round((s["summe"] + anteil) / s["km"] * 100, 2),
-                                "eur_km": round((s["summe"] + anteil) / s["km"], 3),
+                            **({"km": s["km"], "eur_100km": round((s["summe_v"] + anteil) / s["km"] * 100, 2),
+                                "eur_km": round((s["summe_v"] + anteil) / s["km"], 3),
                                 "km_geschaetzt": bool(s.get("km_geschaetzt"))} if s.get("km") else {})})
         return {"jahr": jahr, "gruppen": gruppen, "offen": kern.offen_anzahl(), "stand": kern.stand.get("zeit"),
                 "version": VERSION}

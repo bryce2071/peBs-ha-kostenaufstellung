@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.16.0";
+  const VERSION = "1.17.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -3444,8 +3444,25 @@
 
     _imZeitraum(p) {
       const per = this._periode();
+      if (p.zeitraum && ok(p.betrag) && this._fahrzeugPosten(p)) {
+        // Beiträge der Fahrzeuge stehen in jedem Jahr, für das sie gelten (ab 1.17.0)
+        return per.jahr === "alle" ? p.zeitraum.bis >= per.von : p.zeitraum.von.slice(0, 4) <= per.jahr && p.zeitraum.bis.slice(0, 4) >= per.jahr;
+      }
       const m = (p.monat_fest || p.datum || "").slice(0, 7);
       return per.jahr === "alle" ? m >= per.von : m.slice(0, 4) === per.jahr;
+    }
+
+    _fahrzeugPosten(p) {
+      return p.status === "zugeordnet" && (this._d?.statistik?.aufteilung?.fahrzeuge || []).includes(p.gruppe);
+    }
+
+    // Was von einem Beitrag auf den gewählten Zeitraum entfällt – null, wenn alles
+    _davon(p) {
+      if (!p.zeitraum || !ok(p.betrag) || !this._fahrzeugPosten(p)) return null;
+      const per = this._periode();
+      const alle = monateZwischen(p.zeitraum.von, p.zeitraum.bis);
+      const n = alle.filter((m) => m >= per.von && m <= per.bis).length;
+      return n === alle.length ? null : (p.betrag * n) / alle.length;
     }
 
     // Wonach die Suche schaut: Titel, Verwendungszweck, Notiz, Empfänger, Kategorie (im Konto, hier, Vorschlag), Vertrag,
@@ -3695,10 +3712,10 @@
       const vk = this._vk();
       const s = this._stat(g.id);
       const a = st.anteil?.jahre?.[per.jahr];
-      const kats = Object.entries(s?.kategorien || {});
+      const kats = Object.entries(s?.kategorien_v || {}); // ab 1.17.0 nach dem Zeitraum, nicht dem Tag der Zahlung
       const energie = kats.filter(([k]) => this._energie(k)).reduce((x, [, v]) => x + v, 0);
-      const eigen = (s?.summe || 0) - energie;
-      const anteil = a?.summe || 0;
+      const eigen = (s?.summe_v || 0) - energie;
+      const anteil = a?.summe_v || 0;
       const gesamt = eigen + (vk.energie ? energie : 0) + (vk.allgemein ? anteil : 0);
       const n = Math.max(1, s?.monate_n || 0, vk.allgemein ? a?.monate_n || 0 : 0);
       const v = { eigen, energie, anteil, gesamt, n, oe_monat: gesamt / n, oe_jahr: (gesamt / n) * 12, anzahl: s?.anzahl || 0,
@@ -3727,7 +3744,7 @@
 
     // Anteil eines Fahrzeugs je gemeinsamer Gruppe und Kategorie: [{ gid, name, summe, kats: [[Kategorie, Betrag]] }]
     _anteilTeile() {
-      const kats = this._d?.statistik?.anteil?.jahre?.[this._periode().jahr]?.kategorien || {};
+      const kats = this._d?.statistik?.anteil?.jahre?.[this._periode().jahr]?.kategorien_v || {};
       const nach = {};
       for (const [k, v] of Object.entries(kats)) {
         const [gid, kat] = k.split("|");
@@ -3784,12 +3801,12 @@
       const vk = this._vk();
       const fin = this._d?.finanzierung || {};
       const zeile = (name, werte, klasse = "") => `<tr class="${klasse}"><td>${name}</td>${werte.map((w) => `<td class="z">${w}</td>`).join("")}</tr>`;
-      const kats = (this._d.kategorien || []).filter((k) => autos.some((x) => x.s?.kategorien?.[k.id] !== undefined));
+      const kats = (this._d.kategorien || []).filter((k) => autos.some((x) => x.s?.kategorien_v?.[k.id] !== undefined));
       const je100 = !!this._tab100 && autos.some((x) => x.v.km);
       // Betrag einer Zelle: im Zeitraum oder (umgeschaltet) je 100 km
       const w = (x, betrag) => (!je100 ? eur(betrag) : x.v.km ? eur((betrag / x.v.km) * 100) : "–");
       const zeilen = kats.map((k) => zeile(`${esc(k.name)}${k.energie && !vk.energie ? ` <span class="klein">nicht mitgerechnet</span>` : ""}`,
-        autos.map((x) => (x.s?.kategorien?.[k.id] !== undefined ? w(x, x.s.kategorien[k.id]) : "–")), k.energie && !vk.energie ? "ohne" : ""));
+        autos.map((x) => (x.s?.kategorien_v?.[k.id] !== undefined ? w(x, x.s.kategorien_v[k.id]) : "–")), k.energie && !vk.energie ? "ohne" : ""));
       for (const t of this._anteilTeile()) {
         zeilen.push(zeile(`Anteil „${esc(t.name)}“ <span class="klein">${vk.allgemein ? this._teilerText(autos[0].v.teiler) : "nicht mitgerechnet"}</span>`, autos.map((x) => w(x, t.summe)), vk.allgemein ? "" : "ohne"));
       }
@@ -3896,8 +3913,12 @@
       const mitBetrag = posten.filter((p) => p.betrag !== null && p.betrag !== undefined);
       const kats = {};
       for (const p of mitBetrag) kats[p.kategorie] = (kats[p.kategorie] || 0) + p.betrag;
-      const reihe = Object.entries(kats).sort((a, b) => b[1] - a[1]);
       const voll = this._voll(g);
+      if (voll && !this._suche) {
+        for (const k of Object.keys(kats)) delete kats[k];
+        Object.assign(kats, s?.kategorien_v || {}); // dieselben Beträge wie in der Tabelle „Gesamtkosten je Fahrzeug“
+      }
+      const reihe = Object.entries(kats).sort((a, b) => b[1] - a[1]);
       const max = Math.max(1, ...reihe.map(([, v]) => Math.abs(v)));
       const teile = [];
       if (g.art === "person") teile.push(this._personInfoHtml(g));
@@ -4192,7 +4213,8 @@
       const ohneBetrag = p.betrag === null || p.betrag === undefined;
       const betrag = ohneBetrag ? (p.betrag_info ? `(${eur(p.betrag_info)})` : "–") : eur(p.betrag);
       const g = mitGruppe ? this._gruppe(p.gruppe) : null;
-      const unter = [g ? g.name : "", p.unter].filter(Boolean).join(" · ");
+      const davon = this._davon(p);
+      const unter = [g ? g.name : "", davon !== null ? `davon ${this._periode().jahr === "alle" ? "bis jetzt" : this._periode().jahr}: ${eur(davon)}` : "", p.unter].filter(Boolean).join(" · ");
       // Haken (ab 1.5.0): markieren, um mehrere auf einmal zuzuordnen – eigene Einträge ändert „Bearbeiten“
       const waehlbar = this._waehlbar(p);
       const an = waehlbar && this._wahl.has(p.key);
@@ -4687,6 +4709,7 @@
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
         "<b>Gesamtkosten je Fahrzeug (neu in 1.15):</b> Bei jedem Auto stehen die Gesamtkosten – eigene Kosten, Tanken bzw. Laden und der Anteil an den gemeinsamen Autokosten (Maut, Parken, Automobilclub …), aufgeteilt zu gleichen Teilen. Die Knöpfe „Tanken & Laden“ und „Anteil Allgemeinkosten“ rechnen beides mit oder nicht. Welche Gruppen aufgeteilt werden, legst du mit „Gruppe bearbeiten“ fest (Haken „Gemeinsame Autokosten“); die Posten bleiben in ihrer Gruppe und zählen in der Summe oben nur einmal. Unter „Ohne eigene Kosten“ stehen die Bereiche, in denen noch etwas kommen kann (TÜV, Werkstatt, Leasing-Rückgabe …). „Bezahlung“ in „Gruppe bearbeiten“ sagt, ob das Auto geleast, finanziert oder komplett bezahlt ist. Der Wertverlust eines eigenen Autos ist keine Ausgabe und fehlt deshalb – beim Leasing steckt er in der Rate.",
+        "<b>Beiträge nach Zeitraum (neu in 1.17):</b> Bei den Gesamtkosten der Fahrzeuge zählen Versicherung, Kfz-Steuer und Automobilclub für die Monate, für die sie gelten – nicht an dem Tag, an dem bezahlt wurde. Der Zeitraum kommt aus dem Buchungstext, aus dem Abstand der Zahlungen (z. B. halbjährlich) oder vom Beleg. Gilt ein Beitrag über den Jahreswechsel, steht er in beiden Jahren mit „davon 2026: …“. „Ausgaben“ ganz oben zählt weiter nach dem Datum, deshalb können die Summen voneinander abweichen.",
         "<b>Fragen an Claude als orange Zahl (neu in 1.14):</b> Hast du über „Claude fragen“ etwas gefragt, steht eine orange Zahl mit Sprechblase am Posten, an seiner Gruppe und an „Gruppen“ bzw. „Kategorien“ (wo du gefragt hast) – genauso links im Menü und oben am Tab. Sie zählt vom Absenden, bis du die Antwort gesehen hast (Posten aufklappen). Grau ist sie, wenn „Fragen an Claude“ im Balken über der Karte nicht mitzählt.",
         "<b>Zuletzt aktualisiert (neu in 1.13):</b> Beim ⟳ steht immer mit Datum und Uhrzeit, wann die Daten zuletzt geholt wurden. Drückst du darauf, dreht es sich, bis es fertig ist – danach steht dort die neue Zeit.",
         "<b>Im peBs Assistenten korrigieren</b> (neu in 1.12): Dort steht unter jedem Dokument „Verarbeitet und weitergeleitet an“. „Zählt nicht zu den Kosten“ nimmt einen Beleg heraus, „Andere Gruppe“ ordnet ihn um; Belege ohne Gruppe lassen sich dort aufnehmen. Rückgängig geht an derselben Stelle.",
@@ -4730,7 +4753,7 @@
       for (const el of this.shadowRoot.querySelectorAll('.chart[data-chart^="g:"]')) {
         const gid = el.dataset.chart.slice(2);
         const voll = (d.statistik?.aufteilung?.fahrzeuge || []).includes(gid);
-        const r = voll ? this._vollReihe(gid, this._verteilt) : this._monatsreihe(gid, this._verteilt);
+        const r = voll ? this._vollReihe(gid, true) : this._monatsreihe(gid, this._verteilt);
         const farbe = this._katFarben(gid);
         const kats = [...new Set(monate.flatMap((m) => Object.keys(r[m] || {})))];
         const reihe = (d.kategorien || []).map((k) => k.id).filter((k) => kats.includes(k));

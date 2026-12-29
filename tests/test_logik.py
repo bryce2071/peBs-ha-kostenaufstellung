@@ -351,3 +351,27 @@ def test_km_staende_quellen():
     r = logik.gruppe_aendern(sp, {"id": e["id"], "km_sensor": "sensor.tacho"})
     assert r["gruppe"]["km_sensor"] == "sensor.tacho"
     assert "km_sensor" not in logik.gruppe_aendern(sp, {"id": e["id"], "km_sensor": "kein Sensor"})["gruppe"]
+
+
+def test_beitraege_nach_zeitraum():
+    """Ab 1.17.0: Zeitraum aus dem Buchungstext, dem Abstand der Zahlungen oder dem Beleg."""
+    assert logik.zeitraum_aus_text("fuer die Z eit vom 20.03.2025 bis zum 19.03.20 26 Kassenzeichen K1") == {
+        "von": "2025-03", "bis": "2026-02"}
+    assert logik.zeitraum_aus_text("BEITRAG: 01.05.26-30.04.27") == {"von": "2026-05", "bis": "2027-04"}
+    assert logik.zeitraum_aus_text("BTR. 07/26") is None
+    assert logik._zeitraum({"von": "2026-08-28", "bis": "2027-08-28"}) == {"von": "2026-08", "bis": "2027-07"}
+    assert logik._zeitraum({"von": "2026-01-01", "bis": "2026-12-31"}) == {"von": "2026-01", "bis": "2026-12"}
+
+    def b(key, tag, betrag, **mehr):
+        return {"key": key, "quelle": "konto", "status": "zugeordnet", "gruppe": "g", "kategorie": "versicherung",
+                "datum": tag, "bezahlt": tag, "betrag": betrag, "text": "Beitrag", "vertrag": "v1", **mehr}
+
+    # halbjährlich: der Beleg nennt das ganze Jahr und trägt das Datum der Rechnung im Vorjahr
+    dok = b("d", "2025-10-01", 300.0, quelle="dok", bezahlt="2026-01-02", zeitraum={"von": "2026-01", "bis": "2026-12"})
+    posten = [dok, b("k", "2026-07-01", 300.0), b("alt", "2025-07-01", 280.0)]
+    logik.jahresbeitrag_erkennen(posten)
+    assert dok["zeitraum"] == {"von": "2026-01", "bis": "2026-06"}
+    assert posten[1]["zeitraum"] == {"von": "2026-07", "bis": "2026-12"}
+    s = logik.auswerten(posten, [{"id": "g", "art": "fahrzeug"}], None, date(2026, 12, 29), "2025-01-01")
+    j = s["gruppen"]["g"]["jahre"]["2026"]
+    assert (j["summe"], j["summe_v"], j["kategorien_v"]) == (300.0, 600.0, {"versicherung": 600.0})
