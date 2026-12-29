@@ -6,7 +6,7 @@ from typing import Any
 
 DOMAIN = "pebs_kostenaufstellung"
 NAME = "peBs Kostenaufstellung"
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 REPO = "https://github.com/bryce2071/peBs-ha-kostenaufstellung"
 
 SPEICHER_VERSION = 1
@@ -255,6 +255,11 @@ FAHRTENBUCH_KATEGORIEN = ("benzin", "laden")
 # Gesamtkosten je Fahrzeug (ab 1.15.0): Kategorien für Energie (abschaltbar), wie das Fahrzeug bezahlt wird und welche
 # Bereiche die Karte auch ohne Kosten nennt. nur: e/v = nur dieses Fahrzeug im Fahrtenbuch, leasing = nur bei Leasing
 ENERGIE_KATEGORIEN = ("benzin", "laden")
+# Gefahrene km (ab 1.16.0): so viel Abstand brauchen die km-Stände mindestens; liegt der Zeitraum mehr als so viele Tage
+# außerhalb der bekannten Stände, heißt der Wert „geschätzt“
+KM_MIN = 100
+KM_MIN_TAGE = 14
+KM_LUECKE_TAGE = 14
 FINANZIERUNG = {
     "leasing": "Leasingfahrzeug",
     "laeuft": "wird finanziert",

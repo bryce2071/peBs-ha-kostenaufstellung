@@ -184,6 +184,10 @@
         "finanzierung": {
           "name": "Bezahlung",
           "description": "Bei Art fahrzeug: leasing, laeuft (Finanzierung läuft), abbezahlt (wurde finanziert) oder bezahlt"
+        },
+        "km_sensor": {
+          "name": "km-Stand-Sensor",
+          "description": "Bei Art fahrzeug: Sensor mit dem Tachostand (für die Kosten je 100 km)"
         }
       }
     },

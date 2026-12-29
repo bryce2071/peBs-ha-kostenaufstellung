@@ -185,6 +185,10 @@ ansicht: gruppen           # optional: gruppen oder kategorien
 - „Bezahlung“ in „Gruppe bearbeiten“: Leasingfahrzeug, wird finanziert, komplett bezahlt (wurde finanziert), komplett bezahlt.
 - „Ohne eigene Kosten“ nennt die Bereiche, in denen im gewählten Zeitraum nichts angefallen ist (TÜV, Werkstatt, …).
 - Wertverlust ist keine Ausgabe und nicht enthalten.
+- Kosten je 100 km (ab 1.16.0): Gesamtkosten geteilt durch die km desselben Zeitraums, für alle Fahrzeuge gleich gerechnet;
+  „€ je 100 km“ schaltet die ganze Tabelle um. Die km kommen aus km-Ständen: Tacho-Sensor der Gruppe („km-Stand-Sensor“,
+  Langzeitstatistik), Tankungen im Fahrtenbuch, eigene Einträge mit km-Stand. Außerhalb der bekannten Stände wird mit dem
+  Schnitt hochgerechnet („ca.“). km aus Belegen zählen nicht.
 
 ## Dienste
 

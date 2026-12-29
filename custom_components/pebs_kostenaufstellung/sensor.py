@@ -67,6 +67,9 @@ class KostenSensor(SensorEntity):
                             # ab 1.15.0: mit dem Anteil an den gemeinsamen Autokosten
                             **({"gesamt": round(s.get("summe", 0.0) + anteil, 2)}
                                if g["id"] in (aufteilung.get("fahrzeuge") or []) else {}),
-                            **({"eur_km": s["eur_km"]} if s.get("eur_km") is not None else {})})
+                            # ab 1.16.0: Gesamtkosten geteilt durch die km desselben Zeitraums
+                            **({"km": s["km"], "eur_100km": round((s["summe"] + anteil) / s["km"] * 100, 2),
+                                "eur_km": round((s["summe"] + anteil) / s["km"], 3),
+                                "km_geschaetzt": bool(s.get("km_geschaetzt"))} if s.get("km") else {})})
         return {"jahr": jahr, "gruppen": gruppen, "offen": kern.offen_anzahl(), "stand": kern.stand.get("zeit"),
                 "version": VERSION}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
 from conftest import quellen_beispiel
 
 from custom_components.pebs_kostenaufstellung import logik
@@ -209,8 +210,9 @@ def test_jahresbeitrag_verteilen_und_auswerten():
     # Stromer: Leasing 2 × 299 + Laden 120,50 + 80 + Inspektion 199 – km aus dem Fahrtenbuch (Nov + Dez)
     s26 = s["gruppen"][stromer]["jahre"]["2026"]
     assert s26["summe"] == round(598 + 120.5 + 80 + 199, 2)
-    assert s26["km"] == 3900 and s26["km_monate"] == ["2026-11", "2026-12"]
-    assert s26["eur_km"] == round((299 + 120.5 + 299 + 80) / 3900, 3)
+    # ab 1.16.0: km des ganzen Zeitraums – vor dem Fahrtenbuch mit dessen Schnitt hochgerechnet, also „geschätzt“
+    assert s26["km_geschaetzt"] and s26["km"] > 3900
+    assert s26["eur_km"] == pytest.approx(s26["summe"] / s26["km"], rel=0.001)
     assert s["gesamt"]["jahre"]["2026"]["kategorien"][stromer] == s26["summe"]
     assert "2026" in s["jahre"] and "2025" in s["jahre"]
     # Chronik zählt nicht mit, steht aber in der Zahl
@@ -320,3 +322,32 @@ def test_bezahlung_und_schalter_bleiben_gespeichert():
     assert next(x for x in neu["gruppen"] if x["id"] == auto)["finanzierung"] == "abbezahlt"
     logik.gruppe_aendern(sp, {"id": auto, "finanzierung": ""})
     assert "finanzierung" not in next(x for x in sp["gruppen"] if x["id"] == auto)
+
+
+def test_km_aus_staenden_genau_und_hochgerechnet():
+    """Ab 1.16.0: km eines Zeitraums aus km-Ständen, dazwischen gleichmäßig, außerhalb mit dem Schnitt."""
+    st = [(date(2025, 12, 31), 10000.0), (date(2026, 7, 1), 19100.0), (date(2026, 12, 17), 25000.0)]
+    assert logik.km_zwischen(st, date(2026, 1, 1), HEUTE) == (15000.0, False)
+    km, ca = logik.km_zwischen(st, date(2026, 1, 1), date(2026, 7, 1))
+    assert (km, ca) == (9100.0, False)
+    kurz = [(date(2026, 11, 17), 1000.0), (date(2026, 12, 17), 2200.0)]  # 40 km am Tag
+    assert logik.km_zwischen(kurz, date(2026, 1, 1), HEUTE) == (351 * 40.0, True)
+
+
+def test_km_staende_quellen():
+    sp = _speicher()
+    v = next(g for g in sp["gruppen"] if g["name"] == "Benziner")
+    e = next(g for g in sp["gruppen"] if g["name"] == "Stromer")
+    fb = quellen_beispiel()["fahrtenbuch"]
+    beleg = {"quelle": "dok", "gruppe": v["id"], "datum": "2026-02-01", "km": 123}  # oft eine Kundennummer – zählt nicht
+    hand = {"quelle": "hand", "gruppe": v["id"], "datum": "2026-01-01", "km": 70000}
+    st = logik.km_staende(v, [beleg, hand], fb, None, HEUTE)
+    assert st == [(date(2026, 1, 1), 70000.0), (date(2026, 11, 23), 81000.0), (date(2026, 12, 2), 81420.0)]
+    assert logik.km_staende(v, [], fb, None, HEUTE) == []  # nur 9 Tage auseinander – zu wenig
+    # Tacho-Sensor geht vor den Monats-km; ein Ausreißer nach unten fällt weg
+    sensor = [["2026-01-31", 5000], ["2026-06-30", 3], ["2026-12-17", 9000]]
+    assert logik.km_staende(e, [], fb, sensor, HEUTE) == [(date(2026, 1, 31), 5000.0), (date(2026, 12, 17), 9000.0)]
+    assert logik.km_staende(e, [], fb, None, HEUTE)[-1] == (HEUTE, 3900.0)
+    r = logik.gruppe_aendern(sp, {"id": e["id"], "km_sensor": "sensor.tacho"})
+    assert r["gruppe"]["km_sensor"] == "sensor.tacho"
+    assert "km_sensor" not in logik.gruppe_aendern(sp, {"id": e["id"], "km_sensor": "kein Sensor"})["gruppe"]

@@ -144,6 +144,7 @@ class Kern:
                                             "seit": fb.get("seit") or ""}
                 except quellen.QuelleFehler as err:
                     fehler.append(str(err))
+                await self._km_lesen()
             if not self.sp.get("gestartet"):
                 if not self.sp["gruppen"]:
                     self.sp["gruppen"] = logik.gruppen_start((self.q.get("fahrtenbuch") or {}).get("namen"))
@@ -236,8 +237,12 @@ class Kern:
         logik.jahresbeitrag_erkennen(posten)
         posten.sort(key=lambda p: (p["datum"], p["key"]), reverse=True)
         statistik = logik.auswerten(posten, [g for g in sp["gruppen"] if not g.get("aus")], fb, heute,
-                                    sp["einstellungen"]["ab"])
+                                    sp["einstellungen"]["ab"], q.get("km"))
         return posten, statistik
+
+    async def _km_lesen(self) -> None:
+        sensoren = {g["id"]: g["km_sensor"] for g in self.sp["gruppen"] if g.get("km_sensor")}
+        self.q["km"] = await quellen.km_holen(self.hass, sensoren, self.sp["einstellungen"]["ab"])
 
     async def _rechnen(self) -> None:
         self._rechnung = getattr(self, "_rechnung", 0) + 1
@@ -385,6 +390,8 @@ class Kern:
             except (TypeError, ValueError) as err:
                 erg = {"ok": False, "fehler": str(err)}
             if erg.get("ok"):
+                if "km_sensor" in d:
+                    await self._km_lesen()
                 await self._nach_aenderung()
                 # was gelesen wird, hängt an Stichwörtern, Kategorien und (ab 1.3.0) den Konten der Personen
                 if any(d.get(x) is not None for x in ("stichwoerter", "konto", "konten", "konten_auto", "person", "art")) \

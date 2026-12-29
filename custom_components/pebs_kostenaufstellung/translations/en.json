@@ -184,6 +184,10 @@
         "finanzierung": {
           "name": "Payment",
           "description": "For vehicles: leasing, laeuft (being financed), abbezahlt (was financed, paid off) or bezahlt (paid)"
+        },
+        "km_sensor": {
+          "name": "Odometer sensor",
+          "description": "For vehicles: sensor with the odometer reading (for the cost per 100 km)"
         }
       }
     },

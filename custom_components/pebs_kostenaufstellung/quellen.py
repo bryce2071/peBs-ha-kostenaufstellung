@@ -15,10 +15,12 @@ Fehlt eine Integration, bleibt ihr Teil leer; die anderen laufen weiter.
 from __future__ import annotations
 
 import asyncio
+from datetime import date, timedelta
 import logging
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from . import logik
 from .const import (
@@ -123,6 +125,41 @@ async def einkaeufe_holen(hass: HomeAssistant, ab: str) -> dict[str, Any]:
     return {"da": True, "bons": [b for b in r.get("bons") or [] if isinstance(b, dict)]}
 
 
+async def km_holen(hass: HomeAssistant, sensoren: dict[str, str], ab: str) -> dict[str, list[list[Any]]]:
+    """km-Stände je Gruppe aus einem Tacho-Sensor (ab 1.16.0): Monatsenden aus der Langzeitstatistik und der Wert jetzt.
+    Ein Ausfall der Statistik ist kein Fehler – dann zählen die übrigen km-Stände."""
+    aus: dict[str, list[list[Any]]] = {}
+    if not sensoren:
+        return aus
+    reihen: dict[str, Any] = {}
+    try:
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import statistics_during_period
+
+        start = dt_util.start_of_local_day(date.fromisoformat(ab) - timedelta(days=31))
+        reihen = await get_instance(hass).async_add_executor_job(
+            statistics_during_period, hass, start, None, set(sensoren.values()), "day", None, {"state"})
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("km-Stände aus der Langzeitstatistik nicht gelesen", exc_info=True)
+    for gid, sensor in sensoren.items():
+        monate: dict[str, list[Any]] = {}  # je Monat der letzte Tag mit einem Wert
+        erster: list[Any] | None = None
+        for zeile in reihen.get(sensor) or []:
+            wert, beginn = zeile.get("state"), zeile.get("start")
+            if not isinstance(wert, (int, float)) or wert <= 0 or not isinstance(beginn, (int, float)):
+                continue
+            tag = dt_util.as_local(dt_util.utc_from_timestamp(beginn)).date().isoformat()
+            erster = erster or [tag, float(wert)]
+            monate[tag[:7]] = [tag, float(wert)]
+        liste = ([erster] if erster else []) + list(monate.values())
+        zustand = hass.states.get(sensor)
+        jetzt = logik.zahl(zustand.state) if zustand is not None else None
+        if jetzt:
+            liste.append([dt_util.now().date().isoformat(), jetzt])
+        aus[gid] = liste
+    return aus
+
+
 async def fahrtenbuch_holen(hass: HomeAssistant) -> dict[str, Any]:
     r = await _dienst(hass, FAHRTENBUCH_DOMAIN, FAHRTENBUCH_DIENST, {})
     if r is None:
@@ -132,7 +169,7 @@ async def fahrtenbuch_holen(hass: HomeAssistant) -> dict[str, Any]:
     for u in r.get("uebersicht") or []:
         if isinstance(u, dict) and u.get("monat"):
             monate.append({"monat": str(u["monat"]), "e": u.get("mg") or {}, "v": u.get("astra") or {}})
-    tankungen = [{k: t.get(k) for k in ("id", "datum", "km_stand", "liter", "eur", "notiz", "beleg")}
+    tankungen = [{k: t.get(k) for k in ("id", "datum", "km_stand", "liter", "eur", "notiz", "beleg", "km_geschaetzt")}
                  for t in r.get("tankungen") or [] if isinstance(t, dict) and t.get("id")]
     return {"da": True, "namen": {"e": str(namen.get("e") or ""), "v": str(namen.get("v") or "")},
             "seit": logik.datum_iso(r.get("seit")), "tankungen": tankungen, "monate": monate}

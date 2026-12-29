@@ -40,6 +40,9 @@ from .const import (
     FINANZIERUNG,
     KATEGORIEN,
     KATEGORIE_SONSTIGES,
+    KM_LUECKE_TAGE,
+    KM_MIN,
+    KM_MIN_TAGE,
     KENNZEICHEN_KATEGORIEN,
     KONTO_ALLGEMEIN,
     KONTO_ART,
@@ -405,6 +408,8 @@ def gruppe_neu(roh: dict[str, Any], vorhanden: set[str]) -> dict[str, Any]:
          "notiz": txt(roh.get("notiz"), 300), "aus": bool(roh.get("aus"))}
     if art == "fahrzeug" and roh.get("finanzierung") in FINANZIERUNG:
         g["finanzierung"] = roh["finanzierung"]
+    if art == "fahrzeug" and re.fullmatch(r"sensor\.[a-z0-9_]+", str(roh.get("km_sensor") or "").strip()):
+        g["km_sensor"] = str(roh["km_sensor"]).strip()  # ab 1.16.0: km-Stand (Tacho) für die Kosten je 100 km
     if art in ("fahrzeug", "sonstiges") and not g["fahrtenbuch"] and wahr(roh.get("aufteilen")):
         g["aufteilen"] = True  # ab 1.15.0: gemeinsame Autokosten, zählen zu gleichen Teilen bei den Fahrzeugen mit
     if art == ART_PERSON:
@@ -1583,28 +1588,90 @@ def jahresbeitrag_erkennen(posten: list[dict[str, Any]]) -> None:
             p["jahr"] = not nachbarn
 
 
+def km_staende(g: dict[str, Any], posten: list[dict[str, Any]], fahrtenbuch: dict[str, Any] | None,
+               sensor: list[Any] | None, heute: date) -> list[tuple[date, float]]:
+    """Bekannte km-Stände eines Fahrzeugs (ab 1.16.0): Tacho-Sensor, Tankungen, eigene Einträge mit km. Ohne sie die
+    Monats-km des Fahrtenbuchs, aufaddiert. km aus Belegen zählen nicht – dort steht oft eine Kundennummer."""
+    roh: dict[date, float] = {}
+
+    def dazu(tag: Any, km: Any) -> None:
+        iso = datum_iso(tag)
+        if iso and iso <= heute.isoformat() and isinstance(km, (int, float)) and km > 0:
+            t = date.fromisoformat(iso)
+            roh[t] = max(roh.get(t, 0.0), float(km))
+
+    for paar in sensor or []:
+        dazu(paar[0], paar[1])
+    fb, art = fahrtenbuch or {}, g.get("fahrtenbuch")
+    if art == "v":
+        for t in fb.get("tankungen") or []:
+            if not t.get("km_geschaetzt"):
+                dazu(t.get("datum"), zahl(t.get("km_stand")))
+    for p in posten:
+        if p.get("quelle") == "hand" and p.get("gruppe") == g["id"]:
+            dazu(p["datum"], p.get("km"))
+    aus: list[tuple[date, float]] = []
+    for t, km in sorted(roh.items()):
+        if not aus or km >= aus[-1][1]:  # ein Tacho läuft nie rückwärts
+            aus.append((t, km))
+    if _km_reicht(aus) or art != "e":  # beim Verbrenner lässt das Fahrtenbuch Zeiträume mit fehlendem Tankbeleg aus
+        return aus if _km_reicht(aus) else []
+    monate = sorted((str(m.get("monat") or ""), float((m.get(art) or {}).get("km") or 0)) for m in fb.get("monate") or []
+                    if _MONAT.match(str(m.get("monat") or "")))
+    if not monate:
+        return []
+    seit = datum_iso(fb.get("seit"))
+    summe = 0.0
+    aus = [(date.fromisoformat(max(f"{monate[0][0]}-01", seit)), 0.0)]
+    for mo, km in monate:
+        summe += km
+        ende = min(date.fromisoformat(monatsende(mo)), heute)
+        if ende > aus[-1][0]:
+            aus.append((ende, summe))
+    return aus if _km_reicht(aus) else []
+
+
+def _km_reicht(staende: list[tuple[date, float]]) -> bool:
+    return (len(staende) > 1 and staende[-1][1] - staende[0][1] >= KM_MIN
+            and (staende[-1][0] - staende[0][0]).days >= KM_MIN_TAGE)
+
+
+def km_zwischen(staende: list[tuple[date, float]], von: date, bis: date) -> tuple[float, bool]:
+    """Gefahrene km von (Anfang des Tages) bis (Ende des Tages): zwischen zwei Ständen gleichmäßig, davor und danach mit
+    dem Schnitt aller Stände. Antwort (km, geschätzt)."""
+    (d0, k0), (d1, k1) = staende[0], staende[-1]
+    schnitt = (k1 - k0) / (d1 - d0).days
+
+    def stand(t: date) -> float:
+        if t <= d0:
+            return k0 - (d0 - t).days * schnitt
+        if t >= d1:
+            return k1 + (t - d1).days * schnitt
+        for (a, ka), (b, kb) in zip(staende, staende[1:]):
+            if a <= t <= b:
+                return ka + (kb - ka) * (t - a).days / (b - a).days
+        return k1
+
+    vor = von - timedelta(days=1)
+    luecke = max((d0 - vor).days, 0) + max((bis - d1).days, 0)
+    return stand(bis) - stand(vor), luecke > KM_LUECKE_TAGE
+
+
 def _leer_stat() -> dict[str, Any]:
     return {"summe": 0.0, "anzahl": 0, "kategorien": {}, "erstattungen": 0.0}
 
 
 def auswerten(posten: list[dict[str, Any]], gruppen: list[dict[str, Any]], fahrtenbuch: dict[str, Any] | None,
-              heute: date, ab: str) -> dict[str, Any]:
+              heute: date, ab: str, km_sensoren: dict[str, list[Any]] | None = None) -> dict[str, Any]:
     """Summen je Gruppe und Kategorie – je Jahr und gesamt –, Monatsreihen (Zahlungen und verteilt), Durchschnitte und
-    bei Fahrzeugen die Kosten je km (nur Monate, für die das Fahrtenbuch km kennt)."""
+    bei Fahrzeugen die km desselben Zeitraums und die Kosten je km (ab 1.16.0 aus km-Ständen, siehe km_staende)."""
     jetzt_m = monat(heute.isoformat())
     gezaehlt = [p for p in posten if p.get("status") == "zugeordnet" and p.get("betrag") is not None]
-    km_je: dict[str, dict[str, float]] = {"e": {}, "v": {}}
-    for m in (fahrtenbuch or {}).get("monate") or []:
-        mo = str(m.get("monat") or "")
-        for s in ("e", "v"):
-            km = (m.get(s) or {}).get("km")
-            if _MONAT.match(mo) and isinstance(km, (int, float)) and km > 0:
-                km_je[s][mo] = float(km)
     erst = min([monat(p["datum"]) for p in gezaehlt] + [monat(ab)], default=jetzt_m)
     alle_monate = monate_zwischen(erst, max(jetzt_m, max((monat(p["datum"]) for p in gezaehlt), default=jetzt_m)))
     jahre = sorted({m[:4] for m in alle_monate}, reverse=True)
 
-    def statistik(liste: list[dict[str, Any]], nach: str, fb: str = "") -> dict[str, Any]:
+    def statistik(liste: list[dict[str, Any]], nach: str, staende: Any = None) -> dict[str, Any]:
         aus: dict[str, Any] = {"jahre": {}, "monate": {}, "monate_verteilt": {}}
         for p in liste:
             mo = p.get("monat_fest") or monat(p["datum"])
@@ -1634,15 +1701,14 @@ def auswerten(posten: list[dict[str, Any]], gruppen: list[dict[str, Any]], fahrt
             s["summe"] = r2(s["summe"])
             s["erstattungen"] = r2(s["erstattungen"])
             s["kategorien"] = {k: r2(v) for k, v in sorted(s["kategorien"].items(), key=lambda x: -x[1])}
-            if fb and km_je.get(fb):
-                monate_km = [m for m in km_je[fb] if j == "alle" or m.startswith(j)]
-                km = sum(km_je[fb][m] for m in monate_km)
-                kosten = sum(sum(aus["monate_verteilt"].get(m, {}).values()) for m in monate_km)
-                if km >= 100:
+            if staende:
+                bis_tag = min(date.fromisoformat(monatsende(bis)), heute)
+                km, ca = km_zwischen(staende, date.fromisoformat(f"{von}-01"), bis_tag)
+                if km >= KM_MIN:
                     s["km"] = round(km)
-                    s["eur_km"] = round(kosten / km, 3)
-                    s["km_monate"] = sorted(monate_km)
-                    s["km_kosten"] = r2(kosten)
+                    s["eur_km"] = round(s["summe"] / km, 4)
+                    if ca:
+                        s["km_geschaetzt"] = True
         for art in ("monate", "monate_verteilt"):
             aus[art] = {m: {k: r2(v) for k, v in x.items()} for m, x in sorted(aus[art].items())}
         return aus
@@ -1650,7 +1716,12 @@ def auswerten(posten: list[dict[str, Any]], gruppen: list[dict[str, Any]], fahrt
     erg: dict[str, Any] = {"jahre": jahre, "monate": alle_monate, "gruppen": {}}
     for g in gruppen:
         liste = [p for p in gezaehlt if p["gruppe"] == g["id"]]
-        erg["gruppen"][g["id"]] = statistik(liste, "kategorie", g.get("fahrtenbuch") or "")
+        staende = km_staende(g, posten, fahrtenbuch, (km_sensoren or {}).get(g["id"]), heute) \
+            if g["art"] == "fahrzeug" and not g.get("aufteilen") else []
+        erg["gruppen"][g["id"]] = statistik(liste, "kategorie", staende)
+        if staende:
+            erg["gruppen"][g["id"]]["km_von"], erg["gruppen"][g["id"]]["km_bis"] = (
+                staende[0][0].isoformat(), staende[-1][0].isoformat())
         erg["gruppen"][g["id"]]["chronik"] = sum(1 for p in posten if p.get("status") == "zugeordnet" and
                                                   p["gruppe"] == g["id"] and p.get("betrag") is None)
     erg["gesamt"] = statistik(gezaehlt, "gruppe")

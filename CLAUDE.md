@@ -91,7 +91,13 @@
   (Diagramm, Schlüssel `_anteil`), `_vergleichHtml`, `_anteilHtml`, `_bereicheHtml` (`const.BEREICHE`, Feld `bereich` der
   Kategorie; `nur` = e/v/leasing). Knöpfe: `einstellungen.vollkosten` (`energie`, `allgemein`), Dienst `einstellungen`.
   Eine Karte mit `arten: [fahrzeug]` zeigt auch aufgeteilte Gruppen „Sonstiges“. Sensor: `gesamt` je Fahrzeug
-  (immer mit beidem), `eur_km` dort weiter ohne Anteil. Neue Kategorien zulassung, anschaffung, rueckgabe, wallbox, autodienste.
+  (immer mit beidem). Neue Kategorien zulassung, anschaffung, rueckgabe, wallbox, autodienste.
+- Ab 1.16.0 Kosten je 100 km: `logik.km_staende` (Reihenfolge und Quellen im Docstring; km aus Belegen nie – dort stand
+  schon eine Kundennummer) und `km_zwischen` (dazwischen gleichmäßig, außerhalb mit dem Schnitt → `km_geschaetzt`, wenn mehr
+  als `KM_LUECKE_TAGE` fehlen). Gruppen-Feld `km_sensor`, gelesen in `quellen.km_holen` (Langzeitstatistik, Monatsenden und
+  Wert jetzt; `q["km"]`). `auswerten` liefert je Jahr `km`, `eur_km` = Summe/km (ohne Anteil), `km_geschaetzt`, je Gruppe
+  `km_von`/`km_bis`; `km_monate`/`km_kosten` gibt es nicht mehr. Karte: `v.eur_100`, `_ergebnisHtml`, `_tab100`. Sensor:
+  `km`, `eur_100km`, `eur_km` jetzt mit Anteil.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.

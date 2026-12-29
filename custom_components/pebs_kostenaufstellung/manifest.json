@@ -1,7 +1,7 @@
 {
   "domain": "pebs_kostenaufstellung",
   "name": "peBs Kostenaufstellung",
-  "after_dependencies": ["pebs_assistent", "pebs_kontoauszuege", "fahrtenbuch", "lovelace"],
+  "after_dependencies": ["pebs_assistent", "pebs_kontoauszuege", "fahrtenbuch", "lovelace", "recorder"],
   "codeowners": ["@bryce2071"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "websocket_api"],
@@ -11,5 +11,5 @@
   "issue_tracker": "https://github.com/bryce2071/peBs-ha-kostenaufstellung/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "1.15.0"
+  "version": "1.16.0"
 }

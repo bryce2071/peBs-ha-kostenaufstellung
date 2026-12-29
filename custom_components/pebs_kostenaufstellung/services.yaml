@@ -137,6 +137,10 @@ gruppe:
     aufteilen:
       selector:
         boolean:
+    km_sensor:
+      example: "sensor.mein_auto_km_stand"
+      selector:
+        text:
     finanzierung:
       selector:
         select:
