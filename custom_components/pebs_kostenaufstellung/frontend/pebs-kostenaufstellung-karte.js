@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.20.1";
+  const VERSION = "1.21.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -1335,6 +1335,57 @@
       });
     }
   }
+
+  // ------------------------------------------------------------------ Auswahllisten von A bis Z (gleich in allen peBs-Karten)
+  // Regel des Nutzers (30.12.2026): Auswahllisten sind alphabetisch von A bis Z sortiert – deutsch, Groß/klein egal, Umlaute
+  // beim Grundbuchstaben, Zahlen nach ihrem Wert. Sortiert werden alle <datalist> (Vorschläge beim Tippen) und jedes
+  // <select> mit dem Attribut data-pebs-az. Oben bleiben Einträge mit leerem Wert („alle“, „automatisch“, „bitte wählen“),
+  // unten Einträge zum Neuanlegen (Wert beginnt mit „+“ oder „__“, oder ist „-“). Die Auswahl bleibt erhalten. Kein
+  // data-pebs-az bekommen Listen mit eigener Reihenfolge: Zeiträume, Jahre, Sortierung, Zustand, Einheiten, Stufen.
+  // Eine <datalist> mit eigener Reihenfolge bekommt data-pebs-az="aus".
+  // Einbinden: PebsAz.anbinden(shadowRoot) – auch für Fenster mit eigener Wurzel; mehrfaches Anbinden schadet nicht.
+  class PebsAz {
+    static vergleich(a, b) {
+      return String(a ?? "").localeCompare(String(b ?? ""), "de", { sensitivity: "base", numeric: true });
+    }
+
+    static ordnen(wurzel) {
+      for (const liste of wurzel.querySelectorAll("select[data-pebs-az], datalist")) {
+        if (liste.getAttribute("data-pebs-az") === "aus") continue;
+        const wahl = liste.tagName === "SELECT";
+        const vorher = wahl ? liste.value : null;
+        let bewegt = false;
+        for (const eltern of [liste, ...liste.querySelectorAll("optgroup")]) {
+          const alt = [...eltern.children].filter((o) => o.tagName === "OPTION");
+          if (alt.length < 2) continue;
+          const neu = alt.map((o, i) => {
+            const wert = o.hasAttribute("value") ? o.getAttribute("value") : o.textContent.trim();
+            const rang = !wahl ? 1 : wert === "" ? 0 : /^(\+|__)|^-$/.test(wert) ? 2 : 1;
+            return { o, i, rang, text: (wahl ? o.textContent : wert || o.textContent).trim() };
+          }).sort((a, b) => a.rang - b.rang || (a.rang === 1 ? PebsAz.vergleich(a.text, b.text) : 0) || a.i - b.i).map((x) => x.o);
+          if (neu.every((o, i) => o === alt[i])) continue;
+          const platz = alt.map((o) => { const p = document.createComment(""); eltern.replaceChild(p, o); return p; });
+          platz.forEach((p, i) => eltern.replaceChild(neu[i], p));
+          bewegt = true;
+        }
+        if (bewegt && wahl && liste.value !== vorher) liste.value = vorher;
+      }
+    }
+
+    static anbinden(wurzel) {
+      if (!wurzel || PebsAz.gebunden.has(wurzel) || typeof MutationObserver === "undefined") return;
+      PebsAz.gebunden.add(wurzel);
+      const beobachter = new MutationObserver(() => lauf());
+      const lauf = () => {
+        beobachter.disconnect(); // das eigene Umsortieren nicht wieder beobachten
+        try { PebsAz.ordnen(wurzel); } catch (_e) { /* eine Liste, die sich nicht sortieren lässt, bleibt, wie sie ist */ }
+        beobachter.observe(wurzel, { childList: true, subtree: true });
+      };
+      lauf();
+    }
+  }
+  PebsAz.gebunden = new WeakSet();
+  // ------------------------------------------------------------------ Ende „Auswahllisten von A bis Z“
 
   // ------------------------------------------------------------------ ✕ zum Leeren (gleich in allen peBs-Karten)
   // Jedes Eingabe- und Suchfeld (Text, Zahl, Suche, E-Mail, Telefon, Passwort, mehrzeilig) zeigt rechts ein ✕, sobald etwas
@@ -3059,6 +3110,7 @@
       PebsPosition.anbinden(this.shadowRoot);
       this._mk = new PebsMarkieren(this.shadowRoot, { tips: ".tip" });
       PebsLeeren.anbinden(this.shadowRoot); // ✕ zum Leeren in allen Eingabe- und Suchfeldern
+      PebsAz.anbinden(this.shadowRoot); // Auswahllisten von A bis Z
       PebsAktualisieren.anbinden(this.shadowRoot); // animierter Aktualisieren-Knopf
       this._jahr = null; // „2026“ … oder „alle“
       this._ansicht = "gruppen"; // gruppen | kategorien
@@ -4276,8 +4328,8 @@
         <div class="wl-kopf"><ha-icon icon="mdi:checkbox-multiple-marked-outline"></ha-icon><b>${n} markiert</b><span>· ${eur(summe)}</span>${versteckt ? `<span class="klein">· ${versteckt === n ? "gerade nicht zu sehen" : `davon ${versteckt} gerade nicht zu sehen`}</span>` : ""}
           <button class="k rechts" data-aktion="wahlLeeren"><ha-icon icon="mdi:close"></ha-icon>Markierung aufheben</button></div>
         <div class="feld">
-          <label><span>Gruppe</span><select data-w="gruppe">${this._gruppenOptionen(w.gruppe, "– Gruppe wählen –")}</select></label>
-          <label><span>Kategorie</span><select data-w="kategorie">${this._kategorienOptionen(w.gruppe, w.kategorie, "je Posten automatisch")}</select></label>
+          <label><span>Gruppe</span><select data-pebs-az data-w="gruppe">${this._gruppenOptionen(w.gruppe, "– Gruppe wählen –")}</select></label>
+          <label><span>Kategorie</span><select data-pebs-az data-w="kategorie">${this._kategorienOptionen(w.gruppe, w.kategorie, "je Posten automatisch")}</select></label>
         </div>
         ${haken.join("")}
         <div class="knoepfe">
@@ -4438,8 +4490,8 @@
       if (p.name) fuerAlle.push(["name", `für alles von „${p.name}“`]);
       return `<div class="form"><h4><ha-icon icon="mdi:folder-arrow-right-outline"></ha-icon>Zuordnen</h4>
         <div class="feld">
-          <label><span>Gruppe</span><select data-f="gruppe" data-neu="1">${this._gruppenOptionen(w.gruppe, "– Gruppe wählen –")}</select></label>
-          <label><span>Kategorie</span><select data-f="kategorie">${this._kategorienOptionen(w.gruppe, w.kategorie, "automatisch")}</select></label>
+          <label><span>Gruppe</span><select data-pebs-az data-f="gruppe" data-neu="1">${this._gruppenOptionen(w.gruppe, "– Gruppe wählen –")}</select></label>
+          <label><span>Kategorie</span><select data-pebs-az data-f="kategorie">${this._kategorienOptionen(w.gruppe, w.kategorie, "automatisch")}</select></label>
         </div>
         ${fuerAlle.map(([k, t]) => `<label class="haken"><input type="checkbox" data-f="regel_${k}" ${w[`regel_${k}`] ? "checked" : ""}>${esc(t)} – auch künftig</label>`).join("")}
         ${this._zuordnenExtras(p, w)}
@@ -4486,8 +4538,8 @@
         <div class="klein">${chronik ? "Ohne Betrag – steht unter „Was gemacht wurde“ (z. B. Radmuttern nachgezogen, Ölstand geprüft)." : "Für Ausgaben ohne Beleg und Buchung (z. B. bar bezahlt) – oder ohne Betrag als Eintrag in der Chronik."}</div>
         <div class="feld">
           <label><span>Datum</span><input type="date" data-f="datum" value="${esc(w.datum || heute())}"></label>
-          <label><span>Gruppe</span><select data-f="gruppe" data-neu="1">${this._gruppenOptionen(w.gruppe, "– Gruppe wählen –")}</select></label>
-          <label><span>Kategorie</span><select data-f="kategorie">${this._kategorienOptionen(w.gruppe, w.kategorie)}</select></label>
+          <label><span>Gruppe</span><select data-pebs-az data-f="gruppe" data-neu="1">${this._gruppenOptionen(w.gruppe, "– Gruppe wählen –")}</select></label>
+          <label><span>Kategorie</span><select data-pebs-az data-f="kategorie">${this._kategorienOptionen(w.gruppe, w.kategorie)}</select></label>
           <label class="breit"><span>Was</span><input type="text" data-f="was" maxlength="160" value="${esc(w.was || "")}" placeholder="${chronik ? "z. B. Radmuttern nachgezogen" : "z. B. Scheibenwischer gekauft"}"></label>
           ${chronik ? "" : `<label><span>Betrag (€, leer = nur Chronik)</span><input type="text" inputmode="decimal" data-f="betrag" value="${esc(w.betrag ?? "")}"></label>`}
           ${this._gruppe(w.gruppe)?.art === "fahrzeug" ? `<label><span>km-Stand</span><input type="text" inputmode="numeric" data-f="km" value="${esc(w.km ?? "")}"></label>` : ""}
@@ -4507,10 +4559,10 @@
       return `<div class="form"><h4><ha-icon icon="mdi:folder-edit-outline"></ha-icon>${neu ? "Neue Gruppe" : "Gruppe bearbeiten"}</h4>
         <div class="feld">
           <label><span>Name</span><input type="text" data-f="name" maxlength="40" value="${esc(w.name || "")}" placeholder="z. B. Kombi, Haus, Rechtsstreit, Anna"></label>
-          <label><span>Art</span><select data-f="art" data-neu="1">${Object.entries({ fahrzeug: "Fahrzeug", haus: "Haus & Wohnen", sonstiges: "Sonstiges", person: "Person" }).map(([k, t]) => `<option value="${k}" ${w.art === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+          <label><span>Art</span><select data-pebs-az data-f="art" data-neu="1">${Object.entries({ fahrzeug: "Fahrzeug", haus: "Haus & Wohnen", sonstiges: "Sonstiges", person: "Person" }).map(([k, t]) => `<option value="${k}" ${w.art === k ? "selected" : ""}>${t}</option>`).join("")}</select></label>
           <label><span>Symbol (mdi:…)</span><input type="text" data-f="icon" value="${esc(w.icon || "")}" placeholder="mdi:car"></label>
           ${w.art === "fahrzeug" && fb.da ? `<label><span>Fahrzeug im Fahrtenbuch</span><select data-f="fahrtenbuch"><option value="">keins</option><option value="v" ${w.fahrtenbuch === "v" ? "selected" : ""}>${esc(fbNamen.v || "Verbrenner")} (Tankungen)</option><option value="e" ${w.fahrtenbuch === "e" ? "selected" : ""}>${esc(fbNamen.e || "E-Auto")} (Laden)</option></select></label>` : ""}
-          ${w.art === "fahrzeug" && !w.aufteilen ? `<label><span>Bezahlung</span><select data-f="finanzierung"><option value="">keine Angabe</option>${Object.entries(this._d?.finanzierung || {}).map(([k, t]) => `<option value="${k}" ${w.finanzierung === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>` : ""}
+          ${w.art === "fahrzeug" && !w.aufteilen ? `<label><span>Bezahlung</span><select data-pebs-az data-f="finanzierung"><option value="">keine Angabe</option>${Object.entries(this._d?.finanzierung || {}).map(([k, t]) => `<option value="${k}" ${w.finanzierung === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>` : ""}
           ${w.art === "fahrzeug" && !w.aufteilen ? `<label><span>km-Stand-Sensor (für Kosten je 100 km)</span><input type="text" data-f="km_sensor" value="${esc(w.km_sensor || "")}" placeholder="sensor.…"></label>
           <label><span>Prognose: Gesamtsumme aller Raten bzw. Kaufpreis (€ oder Sensor)</span><input type="text" data-f="gesamt_eur" value="${esc(w.gesamt_eur ?? "")}" placeholder="z. B. 20.000"></label>
           <label><span>Prognose: km insgesamt (leer = Tachostand heute; Zahl oder Sensor)</span><input type="text" data-f="gesamt_km" value="${esc(w.gesamt_km ?? "")}" placeholder="z. B. 100.000"></label>
@@ -4557,7 +4609,7 @@
       const kats = this._personKategorien(true);
       const gewaehlt = new Set(w.konto_kategorien || []);
       return `<div class="feld">
-          <label><span>Person im Haushalt</span><select data-f="person" data-neu="1">${namen.length ? "" : `<option value="">– keine Personen in Home Assistant –</option>`}${namen.map((n) => `<option value="${esc(n)}" ${n === person ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+          <label><span>Person im Haushalt</span><select data-pebs-az data-f="person" data-neu="1">${namen.length ? "" : `<option value="">– keine Personen in Home Assistant –</option>`}${namen.map((n) => `<option value="${esc(n)}" ${n === person ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
         </div>
         <div class="klein">Belege, die der peBs Assistent dieser Person zuordnet („für ${esc(person || "…")}“), kommen von selbst hierher – mit Arzt, Zahnarzt, Kleidung, Mittagessen &amp; Co. Ebenso die Artikel, die laut peBs Einkäufe für sie sind (Kassenzettel).</div>
         <h4><ha-icon icon="mdi:credit-card-outline"></ha-icon>Konten dieser Person</h4>
@@ -4770,7 +4822,7 @@
       const zeilen = (d.kategorien || []).filter((k) => k.standard).map((k) => {
         const wahl = this._kandidaten(k);
         if (wahl.length < 2) return "";
-        return `<label class="stdz"><span><ha-icon icon="${esc(k.icon)}"></ha-icon>${esc(k.name)}</span><select data-std="${esc(k.id)}"><option value="">selbst entscheiden</option>${wahl.map((g) => `<option value="${esc(g.id)}" ${std[k.id] === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>`;
+        return `<label class="stdz"><span><ha-icon icon="${esc(k.icon)}"></ha-icon>${esc(k.name)}</span><select data-pebs-az data-std="${esc(k.id)}"><option value="">selbst entscheiden</option>${wahl.map((g) => `<option value="${esc(g.id)}" ${std[k.id] === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></label>`;
       }).join("");
       if (!zeilen) return "";
       const n = Object.keys(std).length;
@@ -4832,6 +4884,7 @@
         "<b>Kassenzettel</b> (neu in 1.7): Artikel, die laut peBs Einkäufe für eine bestimmte Person sind, zählen in deren Gruppe – je Kassenzettel und Kategorie ein Posten mit allen Artikeln (Drogerie & Friseur, Kleidung & Schuhe, Lebensmittel & Getränke …). Was für die Familie ist, bleibt draußen. Steht derselbe Kassenzettel hier schon als Beleg oder Buchung, zählt der nur noch ohne diese Artikel („ohne … Artikel für …“ in den Details); gehen alle Artikel an Personen, verschwindet er ganz. Ordnet der Assistent den Beleg selbst einer Person zu, zählen bei ihr nur die Artikel, die laut Kassenzettel für sie sind – der Rest ist für alle (von dir zugeordnet bleibt er bei ihr). Für wen ein Artikel ist, änderst du in peBs Einkäufe („Kassenzettel ansehen“) – hier geht „Zuordnung ändern“ oder „Zählt nicht mit“ wie bei jedem Posten.",
         "<b>Parken in einer eigenen Gruppe</b> (neu in 1.8): Eine Gruppe der Art „Sonstiges“ kann alles Parken sammeln. Was du ihr zuordnest, hat dort die Kategorie „Parken & Maut“ statt „Sonstiges“, und bei Parkzahlungen steht sie neben den Autos zur Wahl. Soll alles Parken ohne erkennbares Auto von selbst dorthin, wähle sie beim Zahnrad unter „Wenn die Gruppe nicht erkennbar ist“ bei „Parken & Maut“ – oder setze beim Zuordnen den Haken „Alles in „Parken & Maut“ … künftig zu …“. Ein Kennzeichen in der Zahlung, eine Regel oder Claude gehen weiter vor. Gibt es nur ein Auto, geht Parken nicht mehr von selbst dorthin, sondern wird gefragt, bis ein Standard gesetzt ist.",
         "<b>Datei beim Zuordnen (neu in 1.9):</b> Unter „Zu entscheiden“ im peBs Assistenten („Kosten zuordnen“) zeigt „Dokument anzeigen“ den Beleg einer Zahlung gleich im Eintrag – bei mehreren Zahlungen je Zahlung in den Details. Das ist der Beleg selbst, der Kassenzettel, der Tankbeleg aus dem Fahrtenbuch oder die Rechnung, die der Assistent an die Buchung gehängt hat. Hat eine Zahlung keinen, sucht „Beleg suchen“ (ab Assistent 1.53) in Paperless nach dem Betrag und Nummern aus dem Buchungstext.",
+        "<b>Auswahllisten von A bis Z (neu in 1.21):</b> Auswahllisten mit Namen – zum Beispiel Personen, Kategorien, Konten oder Gruppen – sind alphabetisch sortiert, ebenso die Vorschläge, die beim Tippen in einem Feld erscheinen. Umlaute stehen bei ihrem Grundbuchstaben (Ä bei A), Groß- und Kleinschreibung spielt keine Rolle. Einträge wie „alle“, „automatisch“ oder „bitte wählen“ bleiben oben, ein Eintrag zum Neuanlegen bleibt unten. Listen mit eigener Reihenfolge – Zeiträume, Jahre, Sortierung, Zustand, Einheiten – bleiben, wie sie sind.",
         "<b>✕ zum Leeren:</b> Steht in einem Such- oder Eingabefeld etwas, zeigt es rechts ein ✕ – in Suchfeldern immer, in den anderen Feldern, während du darin schreibst (am Rechner auch beim Darüberfahren). Ein Tipp darauf leert das Feld; ein Suchfeld leert sich, ohne dass die Tastatur aufgeht. Strg+Z holt den Text gleich danach zurück. Datum und Uhrzeit haben kein ✕.",
         "<b>Ansicht bleibt stehen (neu in 1.6):</b> Was du antippst, bleibt an seiner Stelle auf dem Bildschirm – auch wenn die Karte neu zeichnet oder kurz lädt. Verschwindet es (etwa weil es erledigt ist), rückt das Nächste an seinen Platz. Aufgeklapptes rollt nur so weit ins Bild, dass sein Anfang zu sehen ist – nie mehr von selbst ganz nach oben. Sobald du selbst rollst, hält die Karte nichts mehr fest.",
       ]);
