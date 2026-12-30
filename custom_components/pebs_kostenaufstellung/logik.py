@@ -26,6 +26,7 @@ import re
 import secrets
 import unicodedata
 from datetime import date, timedelta
+from functools import lru_cache
 from typing import Any
 
 from .const import (
@@ -86,6 +87,7 @@ REGEL_ART_NAME = {"vertrag": "Vertrag", "name": "Name", "text": "Text"}
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,40}$")
 _KEY = re.compile(r"^(dok|konto|tank|laden|hand|einkauf):[A-Za-z0-9_:.\-]{1,80}$")
 _MONAT = re.compile(r"^\d{4}-\d{2}$")
+NORM_MERKEN = 20000  # so viele Texte merkt sich norm()
 _UMLAUTE = (("ä", "ae"), ("ö", "oe"), ("ü", "ue"), ("ß", "ss"))
 
 
@@ -100,7 +102,13 @@ def txt(wert: Any, laenge: int = MAX_TEXT) -> str:
 
 def norm(wert: Any) -> str:
     """Zum Vergleichen: klein, Umlaute ausgeschrieben, ohne Akzente und Satzzeichen (außer - / & .)."""
-    s = str(wert or "").lower()
+    return _norm(str(wert or ""))
+
+
+@lru_cache(maxsize=NORM_MERKEN)
+def _norm(s: str) -> str:
+    """Gemerkt (ab 1.20.1): dieselben Kategorien, Namen und Texte kommen beim Zuordnen tausendfach vor."""
+    s = s.lower()
     for a, b in _UMLAUTE:
         s = s.replace(a, b)
     s = unicodedata.normalize("NFKD", s)

@@ -85,12 +85,16 @@ async def konto_holen(hass: HomeAssistant, gruppen: list[dict[str, Any]], ab: st
         kategorien = [n for n in namen if logik.kat_norm(n) in gewuenscht]
 
     async def seiten(filter_: dict[str, Any], maximal: int = KONTO_SEITEN_MAX, nur: Any = None) -> None:
+        def passende(liste: list[Any]) -> list[dict[str, Any]]:
+            return [b for b in liste if isinstance(b, dict) and b.get("id") and (nur is None or nur(b))]
+
         for seite in range(1, maximal + 1):
             r = await _dienst(hass, KONTO_DOMAIN, KONTO_DIENST,
                               {**filter_, "pro_seite": KONTO_SEITE, "seite": seite}) or {}
-            for b in r.get("buchungen") or []:
-                if isinstance(b, dict) and b.get("id") and (nur is None or nur(b)):
-                    buchungen[str(b["id"])] = b
+            liste = r.get("buchungen") or []
+            # ab 1.20.1: das Prüfen jeder Buchung (nur) im Hintergrund – im Hauptablauf stand Home Assistant 1–3 Sekunden
+            gut = await hass.async_add_executor_job(passende, liste) if nur else passende(liste)
+            buchungen.update((str(b["id"]), b) for b in gut)
             if seite >= int(r.get("seiten") or 1):
                 break
 

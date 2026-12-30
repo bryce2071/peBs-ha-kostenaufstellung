@@ -319,3 +319,35 @@ def test_personen_im_ablauf() -> None:
         await paket.async_unload_entry(hass, entry)
 
     asyncio.run(ablauf())
+
+
+def test_norm_merkt_sich_ergebnisse() -> None:
+    logik._norm.cache_clear()
+    assert logik.norm("Mobilität/Parken") == logik.norm("Mobilität/Parken") == "mobilitaet/parken"
+    assert logik._norm.cache_info().hits == 1
+    assert logik.norm(None) == logik.norm("") == "" and logik.norm(12) == "12"
+
+
+def test_buchungen_der_personen_im_hintergrund(monkeypatch) -> None:
+    """Ab 1.20.1: Jede Buchung zu prüfen gehört in den Hintergrund – im Hauptablauf stand Home Assistant sekundenlang."""
+    from custom_components.pebs_kostenaufstellung import quellen
+
+    liste = [{"id": "p1", "kategorie": "Gesundheit", "unterkategorie": "Arzt"},
+             {"id": "p2", "kategorie": "Lebensmittel", "unterkategorie": "Supermarkt"}, {"ohne": "id"}, "kaputt"]
+    hintergrund: list[int] = []
+
+    class Hass:
+        class services:  # noqa: N801
+            has_service = staticmethod(lambda *_a: True)
+
+        async def async_add_executor_job(self, f, *a):
+            hintergrund.append(len(a[0]))
+            return f(*a)
+
+    async def dienst(_hass, _domain, _dienst, daten):
+        return {"buchungen": liste, "seiten": 1} if daten.get("konto") else {}
+
+    monkeypatch.setattr(quellen, "_dienst", dienst)
+    r = asyncio.run(quellen.konto_holen(Hass(), [], "2026-01-01", [], [], None, ["Giro Anna"]))
+    assert [b["id"] for b in r["buchungen"]] == ["p1"]
+    assert hintergrund == [4]

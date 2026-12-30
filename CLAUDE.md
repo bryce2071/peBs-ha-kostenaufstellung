@@ -115,6 +115,11 @@
   heute wird jährlich neu geschätzt). `logik.prognose` löst sie auf (`daten()["prognose"]`), gerechnet wird in der Karte
   (`_prognoseHtml`): Raten/Kaufpreis − Wert + feste Kosten je Monat × Dauer + Energie je km. Die Jahressummen oben bleiben
   davon unberührt (Wunsch des Nutzers). Test: `test_prognose_gesamtsumme`.
+- Ab 1.20.1 Hänger beseitigt (Wunsch des Nutzers vom 30.12.2026; Messung in peBs Logs-Auswertung, Reiter „Tempo“: je 1–3,5
+  Sekunden Stillstand in `norm`/`kat_norm`): `quellen.konto_holen` prüfte jede Buchung der Personen-Konten im Hauptablauf
+  mit `person_kategorie_buchung`. Seitdem läuft das Prüfen (`nur`) im Hintergrund-Thread, und `norm` merkt sich
+  Ergebnisse (`_norm`, `NORM_MERKEN`). Regel: nichts, was über alle Buchungen oder Posten vergleicht, im Hauptablauf rechnen.
+  Tests: `test_norm_merkt_sich_ergebnisse`, `test_buchungen_der_personen_im_hintergrund`.
 - Kategorien stehen fest in `const.KATEGORIEN` (Reihenfolge zählt, die Karte bekommt sie über `daten`). Neue Kategorien hinten vor „sonstiges“ anfügen; Kennungen nie ändern (stehen in Zuordnungen und Regeln).
 - Home-Assistant-Teil: `quellen.py` (Dienste der anderen Integrationen), `kern.py` (Speicher `.storage/pebs_kostenaufstellung`, Zeitplan, Signale, Dienste, Fundstellen der Karten), `__init__.py` (Dienste, Websocket `pebs_kostenaufstellung/ort` und `/abonnieren`, Karte), `sensor.py`, `config_flow.py`, Karte in `frontend/`.
 - Rechnen läuft im Hintergrund-Thread auf einer Kopie (`Kern._rechnen`) – die Logik darf nichts aus Home Assistant anfassen.
