@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.22.1";
+  const VERSION = "1.23.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -407,6 +407,17 @@
     .aus-liste > .posten { opacity:.55; }
     .aus-liste > .posten.gewaehlt { opacity:.85; }
     a { color:var(--primary-color); }
+    /* Kleines Fragezeichen am Abschnitt (gleich in allen peBs-Karten mit Abschnitts-Erklärungen) */
+    .hk-knopf { flex: none; align-self: center; width: 40px; height: 40px; margin: -9px -8px -9px auto; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--success-color, #43a047); cursor: pointer; display: inline-grid; place-items: center; font: inherit; vertical-align: middle; }
+    .hk-knopf ha-icon, h2 .hk-knopf ha-icon, h3 .hk-knopf ha-icon, h4 .hk-knopf ha-icon { --mdc-icon-size: 22px; color: var(--success-color, #43a047); }
+    .hk-knopf:hover, .hk-knopf:focus-visible { background: color-mix(in srgb, var(--success-color, #43a047) 18%, transparent); outline: none; }
+    .hk-kopf { display: flex; align-items: center; gap: 6px; }
+    .hk-text { margin: 6px 0 8px; border: 2px solid var(--success-color, #43a047); border-radius: 10px; overflow: hidden; background: color-mix(in srgb, var(--success-color, #43a047) 9%, var(--card-background-color, #fff)); font-weight: 400; text-align: left; }
+    .hk-text[hidden] { display: none; }
+    .hk-inhalt { padding: 8px 12px; font-size: 13px; line-height: 1.45; color: var(--primary-text-color); }
+    .hk-inhalt ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; } .hk-inhalt p { margin: 6px 0 0; } .hk-inhalt b { font-weight: 600; }
+    .hk-zu { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; margin: 0; padding: 2px 12px; border: 0; border-radius: 0; background: var(--success-color, #43a047); color: #fff; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; text-align: left; --mdc-icon-size: 16px; }
+    .hk-zu ha-icon { color: #fff; --mdc-icon-size: 16px; }
     details.pebs-hilfe { border:1px dashed var(--divider-color); border-radius:10px; padding:6px 10px; margin:6px 0 8px; }
     details.pebs-hilfe > summary { cursor:pointer; list-style:none; display:flex; gap:6px; align-items:center; color:var(--primary-color); font-size:.86rem; font-weight:500; }
     details.pebs-hilfe > summary::-webkit-details-marker { display:none; }
@@ -4637,7 +4648,7 @@
     }
 
     _hilfeWahl() {
-      return this._hilfe("wahl", "So geht's: mehrere auf einmal zuordnen", [
+      const hk = this._hilfeK("wahl", "So geht's: mehrere auf einmal zuordnen", [
         "<b>Haken</b> vor einem Posten markiert ihn – so viele du willst, auch in den Gruppen und unter „Zählt nicht mit“. Die Zeile selbst antippen klappt wie bisher die Details auf.",
         "<b>Suchen</b>: hier oben in die Liste tippen – es bleiben nur die passenden Posten (Empfänger, Verwendungszweck, Notiz, Kategorie auch aus dem Vorschlag wie „Parken“, Betrag wie „4,00“, Datum wie „12.11.26“). Mehrere Wörter müssen alle passen; das ✕ leert das Feld.",
         "<b>Alle markieren</b> über der Liste markiert alle, die gerade zu sehen sind – nach einer Suche also alle Treffer. Noch einmal antippen hebt die Markierung dieser Liste wieder auf. Bereits Markiertes bleibt markiert, auch wenn die Suche es gerade ausblendet – die Leiste sagt dann „davon … gerade nicht zu sehen“.",
@@ -4645,6 +4656,7 @@
         "<b>Auch künftig</b>: Haben alle markierten Posten denselben Empfänger bzw. Vertrag, bietet die Leiste „auch künftig“ an – dann kommen auch neue Zahlungen von dort von selbst in die Gruppe (eine Regel, beim Zahnrad wieder löschbar). „Kennzeichen merken“ und „wenn die Gruppe nicht erkennbar ist“ erscheinen ebenso, wenn es für alle passt.",
         "<b>Zählt nicht mit</b>, <b>Wieder mitzählen</b> und <b>Automatisch</b> gehen in der Leiste genauso für alle Markierten auf einmal. „Markierung aufheben“ nimmt alle Haken weg.",
       ]);
+      return `<div class="hk-kopf"><span class="klein">Mehrere auf einmal zuordnen</span>${hk.knopf}</div>${hk.text}`;
     }
 
     // ------------------------------------------------------------------ Ein Posten
@@ -5134,6 +5146,40 @@
     }
 
     // ------------------------------------------------------------------ Erklärungen
+    /* Kleines Fragezeichen am Abschnitt (ab 1.23.0, Wunsch des Nutzers vom 31.12.2026, gleich in allen peBs-Karten mit
+       Abschnitts-Erklärungen): Die Erklärung eines einzelnen Abschnitts steht nicht oben hinter dem großen Fragezeichen,
+       sondern hinter einem kleinen grünen Fragezeichen rechts in der Überschrift des Abschnitts. Liefert { knopf, text }:
+       knopf gehört in die Überschrift, text direkt darunter. Tippen öffnet und schließt ohne Neuzeichnen; was offen ist,
+       bleibt beim Neuzeichnen offen (_hkOffen). */
+    _hilfeK(key, titel, punkte, nachsatz = "") {
+      const liste = (punkte || []).filter(Boolean);
+      if (!liste.length && !nachsatz) return { knopf: "", text: "" };
+      if (!this._hkOffen) {
+        this._hkOffen = new Set();
+        (this.shadowRoot || this).addEventListener("click", (ev) => {
+          const b = ev.target && ev.target.closest ? ev.target.closest("[data-hk]") : null;
+          if (!b) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          const k = b.dataset.hk, auf = !this._hkOffen.has(k), wurzel = this.shadowRoot || this;
+          if (auf) this._hkOffen.add(k); else this._hkOffen.delete(k);
+          wurzel.querySelectorAll(".hk-knopf").forEach((x) => {
+            if (x.dataset.hk !== k) return;
+            x.classList.toggle("an", auf);
+            x.setAttribute("aria-expanded", String(auf));
+            const i = x.querySelector("ha-icon");
+            if (i) i.setAttribute("icon", auf ? "mdi:help-circle" : "mdi:help-circle-outline");
+          });
+          wurzel.querySelectorAll(".hk-text").forEach((x) => { if (x.dataset.hkText === k) x.hidden = !auf; });
+        }, true);
+      }
+      const auf = this._hkOffen.has(String(key));
+      const k = String(key).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const knopf = `<button type="button" class="hk-knopf${auf ? " an" : ""}" data-hk="${k}" aria-expanded="${auf}" aria-label="Erklärung: ${titel}" title="Erklärung: ${titel}"><ha-icon icon="${auf ? "mdi:help-circle" : "mdi:help-circle-outline"}"></ha-icon></button>`;
+      const text = `<div class="hk-text" data-hk-text="${k}"${auf ? "" : " hidden"}><div class="hk-inhalt"><ul>${liste.map((p) => `<li>${p}</li>`).join("")}</ul>${nachsatz ? `<p>${nachsatz}</p>` : ""}</div><button type="button" class="hk-zu" data-hk="${k}"><ha-icon icon="mdi:chevron-up"></ha-icon>Zuklappen</button></div>`;
+      return { knopf, text };
+    }
+
     _hilfe(key, titel, punkte, nachsatz = "") {
       if (!this._hilfeOffen) {
         this._hilfeOffen = new Set();
@@ -5154,6 +5200,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Kleines Fragezeichen am Abschnitt (neu in 1.23):</b> Die Erklärung zu einem einzelnen Abschnitt steht jetzt direkt dort – hinter dem kleinen grünen <b>Fragezeichen</b> rechts in seiner Überschrift (unter „Ohne Gruppe“: „Mehrere auf einmal zuordnen“). Tippen öffnet sie grün umrandet direkt darunter, ein zweiter Tipp oder „Zuklappen“ schließt sie. Das große Fragezeichen über der Karte erklärt weiter die Karte als Ganzes.",
         "<b>Fragezeichen und Zahnrad (neu in 1.22):</b> Alle Erklärungen stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – immer nur die zu dem, was gerade offen ist, und darunter „Allgemein“. Das <b>Zahnrad</b> daneben öffnet die Einstellungen; dort stehen auch die Schalter „Im Menü mitzählen“. Nur die beiden Zeichen öffnen. Der Bereich geht direkt darunter auf (Erklärungen grün, Einstellungen blau umrandet) und lässt sich oben und unten über die Zeile mit dem Pfeil schließen.",
         "<b>Auf- und Zuklappen (neu in 1.22):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite. Ist sie offen, steht an ihrem Ende die Zeile „Zuklappen“; ein Tipp auf die offene Überschrift schließt sie ebenfalls. Neu in 1.22.1: Aufklappbare Zeilen sind hinterlegt (zugeklappt grau, offen hellgrün bzw. in den Einstellungen hellblau) und schmaler, in den Einstellungen gibt es keine Trennlinien und Leerräume mehr vor den Überschriften, und die Versionsnummer steht rechts in der Kopfzeile neben dem Pfeil.",
         "<b>Gesamtkosten je Fahrzeug (neu in 1.15):</b> Bei jedem Auto stehen die Gesamtkosten – eigene Kosten, Tanken bzw. Laden und der Anteil an den gemeinsamen Autokosten (Maut, Parken, Automobilclub …), aufgeteilt zu gleichen Teilen. Die Knöpfe „Tanken & Laden“ und „Anteil Allgemeinkosten“ rechnen beides mit oder nicht. Welche Gruppen aufgeteilt werden, legst du mit „Gruppe bearbeiten“ fest (Haken „Gemeinsame Autokosten“); die Posten bleiben in ihrer Gruppe und zählen in der Summe oben nur einmal. Unter „Ohne eigene Kosten“ stehen die Bereiche, in denen noch etwas kommen kann (TÜV, Werkstatt, Leasing-Rückgabe …). „Bezahlung“ in „Gruppe bearbeiten“ sagt, ob das Auto geleast, finanziert oder komplett bezahlt ist. Der Wertverlust eines eigenen Autos ist keine Ausgabe und fehlt deshalb – beim Leasing steckt er in der Rate.",
