@@ -15,7 +15,7 @@
  */
 (() => {
   const TAG = "pebs-kostenaufstellung-karte";
-  const VERSION = "1.23.0";
+  const VERSION = "1.24.0";
   if (customElements.get(TAG)) return;
   const DOMAIN = "pebs_kostenaufstellung";
   const HERKUNFT = "peBs Kostenaufstellung";
@@ -3389,7 +3389,79 @@
   }
   // ------------------------------------------------------------------ Ende „Fragezeichen und Zahnrad“
 
+  // ------------------------------------------------------------------ Felder im Karten-Editor (gleich in allen peBs-Karten)
+  // Macht alle Einstellungen einer Karte im Editor von Home Assistant als Felder änderbar, ohne Code. Karten geben
+  // PebsFelder.form([...]) in getConfigForm() zurück, Zeilen einer Entitäten-Karte PebsFelder.element([...]) in getConfigElement()
+  // (dort kennt Home Assistant getConfigForm nicht). Lange Listen immer ans Ende, Überschriften und Farben nach oben.
+  // Keine Listen in Listen: Home Assistant öffnet je Eintrag ein Fenster, ein zweites darin geht nicht zuverlässig.
+  class PebsFelder {
+    static feld(name, label, selector, hilfe = "", mehr = {}) { return { name, label, selector, hilfe, ...mehr }; }
+    static text(name, label, hilfe, mehr) { return PebsFelder.feld(name, label, { text: {} }, hilfe, mehr); }
+    static langtext(name, label, hilfe) { return PebsFelder.feld(name, label, { text: { multiline: true } }, hilfe); }
+    static texte(name, label, hilfe) { return PebsFelder.feld(name, label, { text: { multiple: true } }, hilfe); }
+    static zahl(name, label, min, max, einheit, hilfe, step = 1) {
+      return PebsFelder.feld(name, label, { number: { min, max, step, mode: "box", ...(einheit ? { unit_of_measurement: einheit } : {}) } }, hilfe);
+    }
+    static schalter(name, label, hilfe) { return PebsFelder.feld(name, label, { boolean: {} }, hilfe); }
+    static symbol(name, label) { return PebsFelder.feld(name, label, { icon: {} }); }
+    static entitaet(name, label, domain, hilfe, mehr) {
+      return PebsFelder.feld(name, label, { entity: domain ? { filter: { domain } } : {} }, hilfe, mehr);
+    }
+    static wahl(name, label, werte, hilfe, mehr = {}) {
+      return PebsFelder.feld(name, label, { select: { mode: "dropdown", options: werte.map(([value, text]) => ({ value: String(value), label: text })), ...mehr } }, hilfe);
+    }
+    static liste(name, label, titel, zweite, felder, hilfe) {
+      const fields = Object.fromEntries(felder.map((f) => [f.name, { label: f.label, selector: f.selector, ...(f.required ? { required: true } : {}) }]));
+      return PebsFelder.feld(name, label, { object: { multiple: true, label_field: titel, ...(zweite ? { description_field: zweite } : {}), fields } }, hilfe);
+    }
+    // Aufklappbare Gruppe; mit name liegen die Werte darin unter diesem Namen, sonst direkt in der Karte
+    static gruppe(name, title, icon, schema, offen = false) {
+      return { name: name || title, type: "expandable", title, icon, expanded: offen, schema, ...(name ? {} : { flatten: true }) };
+    }
+    static form(schema) {
+      return { schema, computeLabel: (s) => s.label || s.title || s.name, computeHelper: (s) => s.hilfe || "" };
+    }
+    // Geleerte Felder kommen als undefined – sie sollen den Standard der Karte nicht überschreiben
+    static sauber(c) { return Object.fromEntries(Object.entries(c || {}).filter(([, w]) => w !== undefined && w !== null)); }
+    static element(schema) {
+      if (!customElements.get("pebs-felder-editor")) customElements.define("pebs-felder-editor", class extends HTMLElement {
+        set hass(h) { this._h = h; if (this._f) this._f.hass = h; }
+        setConfig(c) {
+          this._c = c;
+          if (!this._f) {
+            const f = (this._f = document.createElement("ha-form"));
+            Object.assign(f, this.felder);
+            f.addEventListener("value-changed", (ev) => {
+              ev.stopPropagation();
+              this._c = { ...this._c, ...ev.detail.value };
+              for (const k of Object.keys(this._c)) if (this._c[k] === undefined) delete this._c[k];
+              f.data = this._c;
+              this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._c }, bubbles: true, composed: true }));
+            });
+            this.appendChild(f);
+          }
+          this._f.hass = this._h;
+          this._f.data = c;
+        }
+      });
+      const e = document.createElement("pebs-felder-editor");
+      e.felder = PebsFelder.form(schema);
+      return e;
+    }
+  }
+  // ------------------------------------------------------------------ Ende „Felder im Karten-Editor“
+
   class KostenKarte extends HTMLElement {
+    static getConfigForm() {
+      const F = PebsFelder;
+      return F.form([
+        F.text("titel", "Überschrift", "Leer = „Kostenaufstellung“."),
+        F.wahl("ansicht", "Ansicht beim Öffnen", [["gruppen", "Gruppen"], ["kategorien", "Kategorien"]]),
+        F.wahl("arten", "Nur diese Arten von Gruppen zeigen", [["fahrzeug", "Fahrzeuge"], ["haus", "Haus"], ["person", "Personen"], ["sonstiges", "Sonstiges"]], "Nichts gewählt = alle.", { multiple: true, mode: "list" }),
+        F.texte("gruppen", "Nur diese Gruppen zeigen", "Name wie in der Karte. Leer = alle."),
+      ]);
+    }
+
     constructor() {
       super();
       this.attachShadow({ mode: "open" });
@@ -3434,7 +3506,7 @@
     }
 
     setConfig(c) {
-      this._c = { titel: "Kostenaufstellung", ...(c || {}) };
+      this._c = { titel: "Kostenaufstellung", ...PebsFelder.sauber(c) };
       if (["gruppen", "kategorien"].includes(this._c.ansicht)) this._ansicht = this._c.ansicht;
       this._darstellen();
     }
@@ -5200,6 +5272,7 @@
 
     _hilfeAllgemein() {
       return this._hilfe("allgemein", "Wichtig zu wissen", [
+        "<b>Einstellungen in Feldern (neu in 1.24):</b> Überschrift, Startansicht und welche Gruppen diese Karte zeigt, änderst du so: Dashboard bearbeiten (Stift oben rechts), dann bei der Karte „Bearbeiten“. Alles steht dort in Feldern, ohne Code.",
         "<b>Kleines Fragezeichen am Abschnitt (neu in 1.23):</b> Die Erklärung zu einem einzelnen Abschnitt steht jetzt direkt dort – hinter dem kleinen grünen <b>Fragezeichen</b> rechts in seiner Überschrift (unter „Ohne Gruppe“: „Mehrere auf einmal zuordnen“). Tippen öffnet sie grün umrandet direkt darunter, ein zweiter Tipp oder „Zuklappen“ schließt sie. Das große Fragezeichen über der Karte erklärt weiter die Karte als Ganzes.",
         "<b>Fragezeichen und Zahnrad (neu in 1.22):</b> Alle Erklärungen stehen jetzt hinter dem <b>Fragezeichen</b> rechts über der Karte – immer nur die zu dem, was gerade offen ist, und darunter „Allgemein“. Das <b>Zahnrad</b> daneben öffnet die Einstellungen; dort stehen auch die Schalter „Im Menü mitzählen“. Nur die beiden Zeichen öffnen. Der Bereich geht direkt darunter auf (Erklärungen grün, Einstellungen blau umrandet) und lässt sich oben und unten über die Zeile mit dem Pfeil schließen.",
         "<b>Auf- und Zuklappen (neu in 1.22):</b> Jede aufklappbare Zeile zeigt rechts einen Doppelpfeil und reagiert auf ganzer Breite. Ist sie offen, steht an ihrem Ende die Zeile „Zuklappen“; ein Tipp auf die offene Überschrift schließt sie ebenfalls. Neu in 1.22.1: Aufklappbare Zeilen sind hinterlegt (zugeklappt grau, offen hellgrün bzw. in den Einstellungen hellblau) und schmaler, in den Einstellungen gibt es keine Trennlinien und Leerräume mehr vor den Überschriften, und die Versionsnummer steht rechts in der Kopfzeile neben dem Pfeil.",

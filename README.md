@@ -8,6 +8,8 @@ peBs-Integrationen, mit Summen, Ø pro Monat und Jahr, Diagrammen je Monat und b
 > **Start von Home Assistant (ab 1.11.3):** Neu eingelesen wird erst, wenn Home Assistant fertig gestartet ist – so hält das
 > Einlesen den Start nicht auf. Ein paar Minuten danach ist alles aktuell.
 
+Alle Einstellungen der Karte lassen sich ab 1.24.0 im Karten-Editor von Home Assistant in Feldern ändern.
+
 ## Woher die Posten kommen
 
 | Quelle | Was | Wie |
